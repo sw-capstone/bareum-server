@@ -1,0 +1,29 @@
+package com.bareum.server.domain.analysis.controller;
+
+import java.util.UUID;
+
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.bareum.server.domain.analysis.dto.request.AnalysisStartRequest;
+import com.bareum.server.domain.analysis.dto.response.AnalysisStartResponse;
+import com.bareum.server.domain.analysis.service.command.AnalysisStartService;
+import com.bareum.server.global.security.LoginPrincipal;
+
+import lombok.RequiredArgsConstructor;
+
+@RestController
+@RequiredArgsConstructor
+public class AnalysisController implements AnalysisControllerDocs {
+	private final AnalysisStartService starts;
+
+	@Override
+	public ResponseEntity<AnalysisStartResponse> start(
+		AnalysisStartRequest request,
+		UUID requestKey,
+		LoginPrincipal principal
+	) {
+		long id = starts.start(principal.memberId(), request.reportId(), requestKey);
+		return ResponseEntity.accepted().body(new AnalysisStartResponse(id));
+	}
+}
