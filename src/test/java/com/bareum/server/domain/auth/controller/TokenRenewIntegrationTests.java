@@ -405,7 +405,7 @@ class TokenRenewIntegrationTests {
 				clock);
 		var claims = jwt.verify(original.refreshToken(), "refresh").orElseThrow();
 		String unregistered = jwt.issue("refresh", claims.memberId(), claims.family(), NOW,
-				original.sessionExpiresAt());
+				original.sessionExpiresAt(), 0);
 		problem(renew(unregistered, csrf()), 401, "AUTH-0021");
 		assertNull(revoked());
 		assertTrue(sessions.authenticate(original.accessToken()).isPresent());
@@ -658,12 +658,13 @@ class TokenRenewIntegrationTests {
 	void renewalFailureRollsBackConsumedHashCounterAndPreviousTokens() {
 		var original = issue();
 		var previous = jdbc.queryForMap("SELECT * FROM refresh_token WHERE member_id=?", member.getId());
-		var next = tokenJwtForTest().issue("refresh", member.getId(), UUID.randomUUID(), NOW, NOW.plusSeconds(28800));
+		var next =
+				tokenJwtForTest().issue("refresh", member.getId(), UUID.randomUUID(), NOW, NOW.plusSeconds(28800), 0);
 		var failingJwt = mock(com.bareum.server.domain.auth.service.LoginJwtService.class);
 		var verified = tokenJwtForTest().verify(original.refreshToken(), "refresh");
 		when(failingJwt.verify(original.refreshToken(), "refresh")).thenReturn(verified);
-		when(failingJwt.issue(eq("refresh"), anyLong(), any(), any(), any())).thenReturn(next);
-		when(failingJwt.issue(eq("access"), anyLong(), any(), any(), any())).thenAnswer(inv -> {
+		when(failingJwt.issue(eq("refresh"), anyLong(), any(), any(), any(), anyLong())).thenReturn(next);
+		when(failingJwt.issue(eq("access"), anyLong(), any(), any(), any(), anyLong())).thenAnswer(inv -> {
 			assertEquals(tokens.hash("refresh", next), jdbc.queryForObject(
 					"SELECT refresh_token_hash FROM refresh_token WHERE member_id=?", String.class, member.getId()));
 			assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM used_refresh_token WHERE token_hash=?",
@@ -675,7 +676,7 @@ class TokenRenewIntegrationTests {
 				renewPolicy, clock);
 		assertThrows(com.bareum.server.domain.auth.exception.AuthException.class,
 				() -> new TransactionTemplate(transactions).execute(status -> isolated.renew(original.refreshToken())));
-		verify(failingJwt).issue(eq("access"), anyLong(), any(), any(), any());
+		verify(failingJwt).issue(eq("access"), anyLong(), any(), any(), any(), anyLong());
 		assertEquals(previous, jdbc.queryForMap("SELECT * FROM refresh_token WHERE member_id=?", member.getId()));
 		assertTrue(sessions.authenticate(original.accessToken()).isPresent());
 		assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM used_refresh_token WHERE token_hash=?", Integer.class,

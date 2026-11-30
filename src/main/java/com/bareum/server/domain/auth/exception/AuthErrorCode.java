@@ -41,7 +41,8 @@ public enum AuthErrorCode implements BaseErrorCode {
 	EMAIL_LOGIN_REQUIRED(HttpStatus.CONFLICT, "AUTH-0027", "이미 이메일로 가입된 계정입니다. 이메일 로그인을 이용해 주세요."),
 	GOOGLE_EMAIL_VERIFICATION_REQUIRED(HttpStatus.FORBIDDEN, "AUTH-0028", "이 Google 계정의 이메일은 추가 확인이 필요합니다."),
 	INVALID_GOOGLE_SIGNUP_PROOF(HttpStatus.UNAUTHORIZED, "AUTH-0029", "유효한 Google 가입 증명이 필요합니다. Google 인증을 다시 진행해 주세요."),
-	GOOGLE_SIGNUP_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AUTH-0030", "Google 가입을 일시적으로 완료할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+	GOOGLE_SIGNUP_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AUTH-0030", "Google 가입을 일시적으로 완료할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+	PASSWORD_UNCHANGED(HttpStatus.BAD_REQUEST, "AUTH-0031", "현재 비밀번호와 다른 비밀번호를 입력해 주세요.");
 
 	private final HttpStatus httpStatus;
 	private final String code;

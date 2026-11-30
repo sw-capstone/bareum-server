@@ -43,6 +43,10 @@ public class Member extends BaseTimeEntity {
 	@Column(name = "password_hash", nullable = true, length = 255)
 	private String passwordHash;
 
+	@Column(name = "password_version", nullable = false)
+	@ColumnDefault("0")
+	private long passwordVersion;
+
 	@Enumerated(EnumType.STRING)
 	@Column(name = "status", nullable = false, length = 30)
 	@ColumnDefault("'ACTIVE'")
@@ -77,6 +81,11 @@ public class Member extends BaseTimeEntity {
 			throw new MemberException(MemberErrorCode.PASSWORD_HASH_REQUIRED);
 		}
 		return new Member(email, name, passwordHash, SignupMethod.LOCAL);
+	}
+
+	public void changePassword(String passwordHash) {
+		this.passwordHash = Objects.requireNonNull(passwordHash, "passwordHash");
+		this.passwordVersion = Math.incrementExact(passwordVersion);
 	}
 
 	public static Member createGoogle(String email, String name) {

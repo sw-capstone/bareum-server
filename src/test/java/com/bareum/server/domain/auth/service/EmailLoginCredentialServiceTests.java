@@ -14,6 +14,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.data.projection.SpelAwareProxyProjectionFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.bareum.server.domain.auth.exception.AuthErrorCode;
@@ -41,7 +42,7 @@ class EmailLoginCredentialServiceTests {
 	private Member local() {
 		Member member = Member.createLocal(EMAIL, "사용자", STORED_HASH);
 		ReflectionTestUtils.setField(member, "id", 42L);
-		when(members.findByEmailIgnoreCase(anyString())).thenReturn(Optional.of(member));
+		when(members.findLoginAccountByEmailIgnoreCase(anyString())).thenReturn(Optional.of(projection(member)));
 		return member;
 	}
 
@@ -65,7 +66,7 @@ class EmailLoginCredentialServiceTests {
 
 	@Test
 	void missingEmailPerformsDummyComparisonAndUsesSameErrorAsWrongPassword() {
-		when(members.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+		when(members.findLoginAccountByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
 		expect(AuthErrorCode.INVALID_LOGIN_CREDENTIALS, EMAIL, "wrong-input");
 		verify(hashes).matches("wrong-input", DUMMY_HASH);
 		local();
@@ -75,8 +76,8 @@ class EmailLoginCredentialServiceTests {
 
 	@Test
 	void activeGoogleAccountCannotUseEmailPasswordLogin() {
-		when(members.findByEmailIgnoreCase(EMAIL))
-				.thenReturn(Optional.of(Member.createGoogle(EMAIL, "사용자")));
+		when(members.findLoginAccountByEmailIgnoreCase(EMAIL))
+				.thenReturn(Optional.of(projection(Member.createGoogle(EMAIL, "사용자"))));
 		expect(AuthErrorCode.GOOGLE_LOGIN_REQUIRED, EMAIL, "test-input");
 		verify(hashes).matches("test-input", DUMMY_HASH);
 		verify(hashes, never()).matches("test-input", null);
@@ -101,7 +102,7 @@ class EmailLoginCredentialServiceTests {
 	void restrictedGoogleAccountIsNotAccepted(MemberStatus status) {
 		Member member = Member.createGoogle(EMAIL, "사용자");
 		ReflectionTestUtils.setField(member, "status", status);
-		when(members.findByEmailIgnoreCase(anyString())).thenReturn(Optional.of(member));
+		when(members.findLoginAccountByEmailIgnoreCase(anyString())).thenReturn(Optional.of(projection(member)));
 		expect(AuthErrorCode.LOGIN_ACCOUNT_RESTRICTED, EMAIL, "test-input");
 		verify(hashes).matches("test-input", DUMMY_HASH);
 	}
@@ -118,7 +119,7 @@ class EmailLoginCredentialServiceTests {
 	void withdrawalTimestampBlocksEvenAnActiveGoogleAccount() {
 		Member member = Member.createGoogle(EMAIL, "사용자");
 		ReflectionTestUtils.setField(member, "withdrawnAt", Instant.parse("2026-10-09T00:00:00Z"));
-		when(members.findByEmailIgnoreCase(anyString())).thenReturn(Optional.of(member));
+		when(members.findLoginAccountByEmailIgnoreCase(anyString())).thenReturn(Optional.of(projection(member)));
 		expect(AuthErrorCode.LOGIN_ACCOUNT_RESTRICTED, EMAIL, "test-input");
 	}
 
@@ -135,6 +136,10 @@ class EmailLoginCredentialServiceTests {
 	void missingInputsNeverQueryMemberOrHash(String email, String password) {
 		expect(AuthErrorCode.INVALID_LOGIN_CREDENTIALS, email, password);
 		verifyNoInteractions(members, hashes);
+	}
+
+	private MemberRepository.LoginAccount projection(Member member) {
+		return new SpelAwareProxyProjectionFactory().createProjection(MemberRepository.LoginAccount.class, member);
 	}
 
 	static Stream<Arguments> missingInputs() {

@@ -35,9 +35,16 @@ public class LoginJwtService {
 		this.clock = clock;
 	}
 
-	public String issue(String purpose, long memberId, UUID family, Instant issuedAt, Instant expiresAt) {
+	public String issue(
+		String purpose,
+		long memberId,
+		UUID family,
+		Instant issuedAt,
+		Instant expiresAt,
+		long passwordVersion
+	) {
 		if (!List.of("access", "refresh").contains(purpose) || memberId < 1
-				|| !expiresAt.isAfter(issuedAt))
+				|| !expiresAt.isAfter(issuedAt) || passwordVersion < 0)
 			throw new IllegalArgumentException("Invalid token claims");
 		var claims = new JWTClaimsSet.Builder().issuer(ISSUER)
 				.audience(AUDIENCE)
@@ -47,6 +54,7 @@ public class LoginJwtService {
 				.expirationTime(Date.from(expiresAt))
 				.claim("token_use", purpose)
 				.claim("family", family.toString())
+				.claim("password_version", passwordVersion)
 				.build();
 		var signed = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.HS256)
 				.type(JOSEObjectType.JWT)
@@ -93,9 +101,16 @@ public class LoginJwtService {
 			long memberId = Long.parseLong(claims.getSubject());
 			UUID family = UUID.fromString(claims.getStringClaim("family"));
 			UUID.fromString(claims.getJWTID());
-			if (memberId < 1)
+			Object versionClaim = claims.getClaim("password_version");
+			if (claims.getClaims().containsKey("password_version")
+					&& !(versionClaim instanceof Long || versionClaim instanceof Integer))
 				return Optional.empty();
-			return Optional.of(new VerifiedToken(memberId, family, claims.getExpirationTime().toInstant()));
+			// Tokens issued before the migration belong only to unchanged passwords (version 0).
+			long passwordVersion = versionClaim == null ? 0 : ((Number)versionClaim).longValue();
+			if (memberId < 1 || passwordVersion < 0)
+				return Optional.empty();
+			return Optional
+					.of(new VerifiedToken(memberId, family, claims.getExpirationTime().toInstant(), passwordVersion));
 		} catch (ParseException | JOSEException | IllegalArgumentException | NullPointerException invalid) {
 			return Optional.empty();
 		}
@@ -117,7 +132,8 @@ public class LoginJwtService {
 	public record VerifiedToken(
 		long memberId,
 		UUID family,
-		Instant expiresAt
+		Instant expiresAt,
+		long passwordVersion
 	) {
 	}
 }

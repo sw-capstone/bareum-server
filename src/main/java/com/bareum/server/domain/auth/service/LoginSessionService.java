@@ -12,6 +12,7 @@ import com.bareum.server.domain.auth.config.LoginProperties;
 import com.bareum.server.domain.auth.exception.AuthErrorCode;
 import com.bareum.server.domain.auth.exception.AuthException;
 import com.bareum.server.domain.auth.repository.LoginSessionRepository;
+import com.bareum.server.domain.member.entity.Member;
 import com.bareum.server.domain.member.enums.MemberStatus;
 import com.bareum.server.domain.member.enums.SignupMethod;
 import com.bareum.server.global.security.LoginPrincipal;
@@ -46,18 +47,19 @@ public class LoginSessionService {
 				.orElseThrow(() -> new AuthException(AuthErrorCode.LOGIN_ACCOUNT_RESTRICTED));
 		if (!member.getPasswordHash().equals(validated.passwordHash()))
 			throw new AuthException(AuthErrorCode.INVALID_LOGIN_CREDENTIALS);
-		return issueForLockedMember(validated.memberId());
+		return issueForLockedMember(member);
 	}
 
 	// 호출자는 같은 트랜잭션에서 기존 회원 행을 잠그고 상태·인증 수단을 확인하거나 신규 회원 행을 삽입해야 합니다.
-	IssuedLogin issueForLockedMember(long memberId) {
+	IssuedLogin issueForLockedMember(Member member) {
+		long memberId = member.getId();
 		Instant now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
 		Instant accessExpiry = now.plusSeconds(properties.accessTtlSeconds());
 		Instant sessionExpiry = now.plusSeconds(properties.sessionTtlSeconds());
 		UUID family = UUID.randomUUID();
-		String refresh = jwt.issue("refresh", memberId, family, now, sessionExpiry);
+		String refresh = jwt.issue("refresh", memberId, family, now, sessionExpiry, member.getPasswordVersion());
 		repository.replaceRefresh(memberId, family, tokens.hash("refresh", refresh), sessionExpiry, now);
-		String access = jwt.issue("access", memberId, family, now, accessExpiry);
+		String access = jwt.issue("access", memberId, family, now, accessExpiry, member.getPasswordVersion());
 		return new IssuedLogin(access, refresh, accessExpiry, sessionExpiry);
 	}
 
@@ -68,7 +70,7 @@ public class LoginSessionService {
 			return Optional.empty();
 		var claims = verified.get();
 		Instant now = clock.instant();
-		return repository.findActivePrincipal(claims.memberId(), claims.family(), now);
+		return repository.findActivePrincipal(claims.memberId(), claims.family(), claims.passwordVersion(), now);
 	}
 
 	@org.springframework.scheduling.annotation.Scheduled(fixedDelay = 3600000, initialDelay = 3600000)

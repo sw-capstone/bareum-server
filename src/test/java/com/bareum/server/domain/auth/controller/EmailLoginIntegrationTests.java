@@ -598,7 +598,7 @@ class EmailLoginIntegrationTests {
 		assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM revoked_login_session WHERE family_id=?",
 				Integer.class, secondFamily));
 		var access =
-				jwt.issue("access", member.getId(), secondFamily, NOW.plusSeconds(28799), second.sessionExpiresAt());
+				jwt.issue("access", member.getId(), secondFamily, NOW.plusSeconds(28799), second.sessionExpiresAt(), 0);
 		assertTrue(jwt.verify(access, "access").isPresent());
 		assertTrue(sessions.authenticate(access).isEmpty());
 	}
@@ -607,10 +607,10 @@ class EmailLoginIntegrationTests {
 	void accessIssuanceFailureRollsBackRefreshReplacement() {
 		var previous = issue();
 		var previousRow = jdbc.queryForMap("SELECT * FROM refresh_token WHERE member_id=?", member.getId());
-		var nextRefresh = jwt.issue("refresh", member.getId(), UUID.randomUUID(), NOW, NOW.plusSeconds(28800));
+		var nextRefresh = jwt.issue("refresh", member.getId(), UUID.randomUUID(), NOW, NOW.plusSeconds(28800), 0);
 		var failingJwt = mock(com.bareum.server.domain.auth.service.LoginJwtService.class);
-		when(failingJwt.issue(eq("refresh"), anyLong(), any(), any(), any())).thenReturn(nextRefresh);
-		when(failingJwt.issue(eq("access"), anyLong(), any(), any(), any())).thenAnswer(invocation -> {
+		when(failingJwt.issue(eq("refresh"), anyLong(), any(), any(), any(), anyLong())).thenReturn(nextRefresh);
+		when(failingJwt.issue(eq("access"), anyLong(), any(), any(), any(), anyLong())).thenAnswer(invocation -> {
 			var replaced = jdbc.queryForMap("SELECT * FROM refresh_token WHERE member_id=?", member.getId());
 			assertNotEquals(previousRow.get("jti"), replaced.get("jti"));
 			assertEquals(tokens.hash("refresh", nextRefresh), replaced.get("refresh_token_hash"));
@@ -624,7 +624,7 @@ class EmailLoginIntegrationTests {
 				() -> transaction.execute(status -> failing
 						.issue(new EmailLoginCredentialService.ValidatedMember(member.getId(), storedHash))))
 				.getBaseErrorCode());
-		verify(failingJwt).issue(eq("access"), anyLong(), any(), any(), any());
+		verify(failingJwt).issue(eq("access"), anyLong(), any(), any(), any(), anyLong());
 		assertEquals(previousRow, jdbc.queryForMap("SELECT * FROM refresh_token WHERE member_id=?", member.getId()));
 		assertTrue(sessions.authenticate(previous.accessToken()).isPresent());
 	}
@@ -726,11 +726,11 @@ class EmailLoginIntegrationTests {
 
 	@Test
 	void validAccessNeedsNoDatabaseRegistrationButStillRequiresAnActiveMember() {
-		var access = jwt.issue("access", member.getId(), UUID.randomUUID(), NOW, NOW.plusSeconds(900));
+		var access = jwt.issue("access", member.getId(), UUID.randomUUID(), NOW, NOW.plusSeconds(900), 0);
 		assertTrue(sessions.authenticate(access).isPresent());
 		assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM refresh_token WHERE member_id=?", Integer.class,
 				member.getId()));
-		var missing = jwt.issue("access", Long.MAX_VALUE, UUID.randomUUID(), NOW, NOW.plusSeconds(900));
+		var missing = jwt.issue("access", Long.MAX_VALUE, UUID.randomUUID(), NOW, NOW.plusSeconds(900), 0);
 		assertTrue(sessions.authenticate(missing).isEmpty());
 	}
 

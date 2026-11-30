@@ -44,8 +44,8 @@ public class LoginSessionRepository {
 				refreshHash);
 	}
 
-	public Optional<LoginPrincipal> findActivePrincipal(long memberId, UUID family, Instant now) {
-		return sessions.findActivePrincipal(memberId, family, now, MemberStatus.ACTIVE);
+	public Optional<LoginPrincipal> findActivePrincipal(long memberId, UUID family, long passwordVersion, Instant now) {
+		return sessions.findActivePrincipal(memberId, family, passwordVersion, now, MemberStatus.ACTIVE);
 	}
 
 	public void revokeFamily(long memberId, UUID family, Instant now, Instant expiresAt) {

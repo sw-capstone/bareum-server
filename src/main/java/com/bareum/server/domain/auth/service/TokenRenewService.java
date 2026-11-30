@@ -48,6 +48,8 @@ public class TokenRenewService {
 	public LoginSessionService.IssuedLogin renew(String refresh) {
 		var verified = jwt.verify(refresh, "refresh").orElseThrow(this::invalid);
 		var member = sessions.findMemberForUpdate(verified.memberId()).orElseThrow(this::invalid);
+		if (verified.passwordVersion() != member.getPasswordVersion())
+			throw invalid();
 		var session = sessions.findRefreshForUpdate(verified.memberId()).orElseThrow(this::invalid);
 		if (!verified.family().equals(session.family()))
 			throw invalid();
@@ -71,12 +73,14 @@ public class TokenRenewService {
 		Instant accessExpiry = now.plusSeconds(login.accessTtlSeconds());
 		if (accessExpiry.isAfter(session.expiresAt()))
 			accessExpiry = session.expiresAt();
-		String nextRefresh = jwt.issue("refresh", verified.memberId(), session.family(), now, session.expiresAt());
+		String nextRefresh = jwt.issue("refresh", verified.memberId(), session.family(), now, session.expiresAt(),
+				member.getPasswordVersion());
 		String nextHash = tokens.hash("refresh", nextRefresh);
 		if (hash.equals(nextHash) || repository.isKnownHash(nextHash))
 			throw new AuthException(AuthErrorCode.LOGIN_SERVICE_UNAVAILABLE);
 		repository.rotate(session, hash, nextHash, now);
-		String access = jwt.issue("access", verified.memberId(), session.family(), now, accessExpiry);
+		String access = jwt.issue("access", verified.memberId(), session.family(), now, accessExpiry,
+				member.getPasswordVersion());
 		return new LoginSessionService.IssuedLogin(access, nextRefresh, accessExpiry, session.expiresAt());
 	}
 

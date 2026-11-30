@@ -38,14 +38,14 @@ public class GoogleLoginTransactionService {
 		var linked = auths.findMemberId(OAuthProvider.GOOGLE, identity.subject());
 		if (linked.isPresent()) {
 			long memberId = linked.get();
-			members.findByIdForUpdate(memberId)
+			var member = members.findByIdForUpdate(memberId)
 					.filter(m -> m.getStatus() == MemberStatus.ACTIVE && m.getWithdrawnAt() == null
 							&& m.getSignupMethod() == SignupMethod.GOOGLE)
 					.orElseThrow(() -> new AuthException(AuthErrorCode.LOGIN_ACCOUNT_RESTRICTED));
 			if (!auths.existsByMember_IdAndProviderAndProviderUserIdAndUnlinkedAtIsNull(
 					memberId, OAuthProvider.GOOGLE, identity.subject()))
 				throw new AuthException(AuthErrorCode.LOGIN_ACCOUNT_RESTRICTED);
-			return new Result(sessions.issueForLockedMember(memberId), null, null);
+			return new Result(sessions.issueForLockedMember(member), null, null);
 		}
 		var existing = members.findByEmailIgnoreCase(identity.email());
 		if (existing.isPresent()) {
