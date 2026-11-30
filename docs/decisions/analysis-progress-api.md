@@ -70,7 +70,7 @@ AI 워커가 동시에 실행할 분석 수와 초과 요청을 대기시키는 
 | Spring → AI | `GET /internal/v1/analyses/{analysisId}/status` | AI가 저장한 최신 단계 상태를 반환한다. 검사가 끝났으면 Spring이 최종 결과를 가져올 수 있어야 한다. 실패 시에는 확보한 결과와 실패 사유를 제공한다. AI가 해당 ID를 접수한 적이 없다고 확인한 경우에만 `404`와 오류 코드 `ANALYSIS_NOT_ACCEPTED`를 함께 반환한다. |
 | AI → Spring | `POST /internal/v1/analyses/{analysisId}/events` | AI가 단계 변경과 검사 종료를 알린다. Spring은 이벤트 반영과 `eventId` 기록을 함께 커밋하고 `204`를 반환한다. 이미 처리한 이벤트를 다시 받으면 같은 `204`를 반환한다. |
 
-내부 API는 기존 AI 파싱 API와 같은 방식으로 HTTPS에서 `Authorization: Bearer <서비스 토큰>`을 사용한다. Spring이 AI를 호출할 때 쓰는 토큰과 AI가 Spring에 콜백을 보낼 때 쓰는 토큰은 따로 발급해 각 방향의 토큰을 독립적으로 교체할 수 있게 한다.
+Spring은 Docker Compose의 내부 프록시 `http://nginx:8081`을 통해 AI를 호출한다. 이 포트는 호스트에 공개하지 않는다. Spring에 다른 AI 호출 주소를 설정할 때와 AI가 Spring에 콜백을 보낼 때는 HTTPS를 사용한다. 두 방향 모두 `Authorization: Bearer <서비스 토큰>`으로 인증하며, 토큰은 방향별로 따로 발급해 독립적으로 교체할 수 있게 한다.
 
 ### AI 콜백 발송과 재시도
 

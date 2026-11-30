@@ -8,12 +8,10 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 import com.bareum.server.domain.report.exception.ReportErrorCode;
 import com.bareum.server.domain.report.exception.ReportException;
+import com.bareum.server.global.http.DeadlineHttpExchange;
 
 import lombok.RequiredArgsConstructor;
 import tools.jackson.core.JacksonException;
@@ -62,7 +60,7 @@ public final class HttpPdfParser implements PdfParser {
 				.POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(request), StandardCharsets.UTF_8))
 				.build();
 		try {
-			HttpResponse<String> response = receive(httpRequest, budget);
+			HttpResponse<String> response = DeadlineHttpExchange.send(client, httpRequest, budget);
 			String contentType = response.headers().firstValue("Content-Type").orElse("");
 			if (!contentType.split(";", 2)[0].strip().equalsIgnoreCase("application/json")) {
 				throw new ReportException(ReportErrorCode.INVALID_PARSE_RESPONSE_FORMAT);
@@ -81,37 +79,6 @@ public final class HttpPdfParser implements PdfParser {
 		} catch (JacksonException exception) {
 			// 응답이나 다운로드 URL이 예외 원문을 통해 로그에 노출되지 않도록 한다.
 			throw new ReportException(ReportErrorCode.INVALID_PARSE_RESPONSE_FORMAT);
-		}
-	}
-
-	/** 본문 수신 완료까지 하나의 기한으로 기다리고 시간 초과나 인터럽트 시 원래 HTTP 요청을 취소한다. */
-	private HttpResponse<String> receive(HttpRequest request, Duration budget)
-			throws IOException, InterruptedException {
-		long started = System.nanoTime();
-		var pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-		try {
-			long remainingNanos = budget.toNanos() - (System.nanoTime() - started);
-			if (remainingNanos <= 0) {
-				throw new TimeoutException();
-			}
-			return pending.get(remainingNanos, TimeUnit.NANOSECONDS);
-		} catch (TimeoutException exception) {
-			pending.cancel(true);
-			throw new HttpTimeoutException("PDF parsing response deadline exceeded");
-		} catch (InterruptedException exception) {
-			pending.cancel(true);
-			throw exception;
-		} catch (ExecutionException exception) {
-			if (exception.getCause() instanceof IOException failure) {
-				throw failure;
-			}
-			if (exception.getCause() instanceof RuntimeException failure) {
-				throw failure;
-			}
-			if (exception.getCause() instanceof Error failure) {
-				throw failure;
-			}
-			throw new IOException("PDF parsing exchange failed");
 		}
 	}
 
