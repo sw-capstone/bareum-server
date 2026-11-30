@@ -1,6 +1,7 @@
 package com.bareum.server.domain.analysis;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
@@ -31,6 +32,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import com.bareum.server.domain.analysis.config.AnalysisExecutionVersions;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.exception.AnalysisException;
+import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository;
 import com.bareum.server.domain.analysis.repository.ReportAnalysisStepRepository;
 import com.bareum.server.domain.auth.service.EmailLoginCredentialService.ValidatedMember;
 import com.bareum.server.domain.auth.service.LoginSessionService;
@@ -52,6 +54,8 @@ class AnalysisStartIntegrationTests {
 	private LoginSessionService sessions;
 	@MockitoSpyBean
 	private ReportAnalysisStepRepository steps;
+	@MockitoSpyBean
+	private AnalysisDispatchRepository dispatches;
 	private final HttpClient http = HttpClient.newHttpClient();
 	private final JsonMapper json = JsonMapper.builder().build();
 	private final List<Long> memberIds = new ArrayList<>();
@@ -71,6 +75,9 @@ class AnalysisStartIntegrationTests {
 						select step_code from report_analysis_step where report_analysis_id=? and status='PENDING'
 						""", String.class, id)));
 		assertEquals(id, acceptedId(post(owner, report, key)));
+		assertEquals(List.of("SUBMIT"), jdbc.queryForList("""
+				select next_action from analysis_dispatch where analysis_id=? and next_attempt_at <= now()
+				""", String.class, id));
 		jdbc.update("update report_analysis set status='SUCCEEDED' where id=?", id);
 		assertEquals(id, acceptedId(post(owner, report, key)));
 		assertConflict(post(owner, report, UUID.randomUUID()), "ANALYSIS-0019");
@@ -89,6 +96,8 @@ class AnalysisStartIntegrationTests {
 		var b = send(owner.token(), Long.toString(first), key.toString());
 		long id = acceptedId(a.get(10, TimeUnit.SECONDS));
 		assertEquals(id, acceptedId(b.get(10, TimeUnit.SECONDS)));
+		assertEquals(1, jdbc.queryForObject("select count(*) from analysis_dispatch where analysis_id=?", Integer.class,
+				id));
 		assertConflict(post(owner, second, key), "ANALYSIS-0016");
 		jdbc.update("update report_analysis set status='PROCESSING' where id=?", id);
 		assertConflict(post(owner, second, UUID.randomUUID()), "ANALYSIS-0017");
@@ -163,6 +172,21 @@ class AnalysisStartIntegrationTests {
 				jdbc.queryForObject("select count(*) from report_analysis where request_key=?", Integer.class, key));
 		reset(steps);
 		acceptedId(post(owner, report, key));
+	}
+
+	@Test
+	void failedDispatchRegistrationRollsBackAnalysisAndAllowsTheSameRequestToRetry() throws Exception {
+		var owner = account();
+		long report = readyReport(owner);
+		var key = UUID.randomUUID();
+		doThrow(new IllegalStateException("dispatch write failed")).when(dispatches).enqueue(anyLong());
+		assertEquals(500, post(owner, report, key).statusCode());
+		assertEquals(0,
+				jdbc.queryForObject("select count(*) from report_analysis where request_key=?", Integer.class, key));
+		reset(dispatches);
+		long id = acceptedId(post(owner, report, key));
+		assertEquals("SUBMIT",
+				jdbc.queryForObject("select next_action from analysis_dispatch where analysis_id=?", String.class, id));
 	}
 
 	@Test
