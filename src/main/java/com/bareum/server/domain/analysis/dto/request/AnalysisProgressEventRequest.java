@@ -18,7 +18,7 @@ public record AnalysisProgressEventRequest(
 	Instant finishedAt,
 	@Size(max = 30) String failureCode,
 	String failureReason
-) {
+) implements AnalysisEventRequest {
 	public StepProgress toStepProgress() {
 		return new StepProgress(stepCode, status, startedAt, finishedAt, failureCode, failureReason);
 	}

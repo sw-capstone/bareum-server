@@ -10,6 +10,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +31,7 @@ import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
 import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository;
 
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
 	properties = {"analysis.callback.token=test-callback-token", "analysis.dispatch.token=test-dispatch-token",
@@ -77,6 +81,7 @@ class AnalysisProgressEventIntegrationTests {
 	@AfterEach
 	void cleanUp() {
 		httpClient.close();
+		jdbcTemplate.update("delete from report_analysis_area_result where report_analysis_id=?", analysisId);
 		jdbcTemplate.update("delete from report_analysis_step where report_analysis_id=?", analysisId);
 		jdbcTemplate.update("delete from report_analysis where id=?", analysisId);
 		jdbcTemplate.update("delete from report_content where id=?", contentId);
@@ -151,6 +156,25 @@ class AnalysisProgressEventIntegrationTests {
 	}
 
 	@Test
+	void requiresAnExplicitEventTypeBeforeRecordingProgress() throws Exception {
+		var event = jsonMapper.createObjectNode()
+				.put("eventId", UUID.randomUUID().toString())
+				.put("stepCode", "STRUCTURE")
+				.put("status", "PROCESSING")
+				.put("startedAt", START.toString());
+		assertEquals(400, post(event));
+		assertEquals(400, post(event.putNull("eventType")));
+		assertEquals(400, post(event.put("eventType", "STEP_PROGRES")));
+		assertEquals(0, receiptCount());
+		assertEquals(0, version());
+		assertEquals("PENDING", stepStatus("STRUCTURE"));
+
+		assertEquals(204, post(event.put("eventType", "STEP_PROGRESS")));
+		assertEquals(1, receiptCount());
+		assertEquals("PROCESSING", stepStatus("STRUCTURE"));
+	}
+
+	@Test
 	void validatesDedicatedCredentialAndStepBeforeApplyingAnyChanges() throws Exception {
 		var processing = event(AnalysisStepCode.STRUCTURE, AnalysisStepStatus.PROCESSING, START, null);
 		assertEquals(401, send(analysisId, processing, null).get().statusCode());
@@ -196,16 +220,145 @@ class AnalysisProgressEventIntegrationTests {
 		return claim;
 	}
 
+	@Test
+	void partialFailurePreservesAvailableResultsAndOriginalAiCompletionTime() throws Exception {
+		analysisDispatchRepository.accepted(claim(), END.plusSeconds(1), END.plusSeconds(300));
+		assertEquals(204, post(finishedEvent("PARTIAL_FAILED")));
+		assertEquals("PARTIAL_FAILED", analysisStatus());
+		assertEquals("SUCCEEDED", stepStatus("STRUCTURE"));
+		assertEquals("FAILED", stepStatus("REGULATION"));
+		assertEquals("SKIPPED", stepStatus("REPORT_GENERATION"));
+		assertEquals(1, areaCount());
+		assertEquals(0, reportCount());
+		assertEquals(1, jdbcTemplate.queryForObject("""
+				select count(*) from report_analysis where id=? and total_score is null and failure_code='CHECK_FAILED'
+				  and ai_finished_at=?
+				""", Integer.class, analysisId, java.sql.Timestamp.from(END)));
+	}
+
+	@Test
+	void invalidSnapshotsCanBeCorrectedAndRedeliveredWithTheSameId() throws Exception {
+		var event = finishedEvent("SUCCEEDED");
+		ObjectNode snapshot = (ObjectNode)event.path("snapshot");
+		snapshot.put("analysisId", analysisId + 1);
+		assertEquals(422, post(event));
+		snapshot.put("analysisId", analysisId);
+		var steps = (tools.jackson.databind.node.ArrayNode)snapshot.path("steps");
+		var last = steps.remove(5);
+		assertEquals(422, post(event));
+		steps.add(steps.get(0));
+		assertEquals(422, post(event));
+		assertEquals(0, receiptCount());
+		assertEquals(0, areaCount());
+		assertEquals("PENDING", analysisStatus());
+		steps.set(5, last);
+		assertEquals(204, post(event));
+	}
+
+	@Test
+	void failedInspectionWithoutResultsSkipsReportGeneration() throws Exception {
+		var event = finishedEvent("PARTIAL_FAILED");
+		var snapshot = (ObjectNode)event.path("snapshot");
+		snapshot.put("status", "FAILED");
+		snapshot.remove("result");
+		snapshot.withArray("steps")
+				.set(0, jsonMapper.valueToTree(Map.of("stepCode", "STRUCTURE", "status", "SKIPPED",
+						"finishedAt", END)));
+		assertEquals(204, post(event));
+		assertEquals("FAILED", analysisStatus());
+		assertEquals("SKIPPED", stepStatus("REPORT_GENERATION"));
+		assertEquals(0, areaCount());
+		assertEquals(0, reportCount());
+	}
+
+	@Test
+	void conflictWithRecordedStepRollsBackTheEntireSnapshot() throws Exception {
+		assertEquals(204, post(new AnalysisProgressEventRequest(UUID.randomUUID(), AnalysisStepCode.REGULATION,
+				AnalysisStepStatus.FAILED, START, END, "LOOKUP_TIMEOUT", "규정 조회 시간 초과")));
+		var event = finishedEvent("SUCCEEDED");
+		assertEquals(422, post(event));
+		assertEquals(1, receiptCount());
+		assertEquals(1, version());
+		assertEquals("PENDING", stepStatus("STRUCTURE"));
+		assertEquals(0, areaCount());
+		var corrected = finishedEvent("PARTIAL_FAILED").put("eventId", event.path("eventId").asString());
+		assertEquals(204, post(corrected));
+		assertEquals("PARTIAL_FAILED", analysisStatus());
+	}
+
+	@Test
+	void cancelledSnapshotDiscardsResultsAndScore() throws Exception {
+		var event = finishedEvent("SUCCEEDED");
+		((ObjectNode)event.path("snapshot")).put("status", "CANCELLED");
+		assertEquals(204, post(event));
+		assertEquals("CANCELLED", analysisStatus());
+		assertEquals("CANCELLED", stepStatus("REPORT_GENERATION"));
+		assertEquals(0, areaCount());
+		assertEquals(0, reportCount());
+		assertEquals(1, jdbcTemplate.queryForObject("""
+				select count(*) from report_analysis where id=? and total_score is null and ai_issue_groups is null
+				""", Integer.class, analysisId));
+	}
+
+	private int areaCount() {
+		return jdbcTemplate.queryForObject(
+				"select count(*) from report_analysis_area_result where report_analysis_id=?", Integer.class,
+				analysisId);
+	}
+
+	private int reportCount() {
+		return jdbcTemplate.queryForObject("select count(*) from analysis_result_report where report_analysis_id=?",
+				Integer.class, analysisId);
+	}
+
+	private ObjectNode finishedEvent(String status) {
+		boolean success = status.equals("SUCCEEDED");
+		var steps = new ArrayList<Map<String, Object>>();
+		for (var code : List.of("STRUCTURE", "REGULATION", "EXPRESSION", "CONSISTENCY", "SUGGESTION", "SCORING")) {
+			if (success || code.equals("STRUCTURE")) {
+				steps.add(Map.of("stepCode", code, "status", "SUCCEEDED", "startedAt", START, "finishedAt", END));
+			} else if (code.equals("REGULATION")) {
+				steps.add(Map.of("stepCode", code, "status", "FAILED", "startedAt", START, "finishedAt", END,
+						"failureCode", "LOOKUP_TIMEOUT", "failureReason", "규정 조회 시간 초과"));
+			} else {
+				steps.add(Map.of("stepCode", code, "status", "SKIPPED", "finishedAt", END));
+			}
+		}
+		var snapshot = jsonMapper.createObjectNode()
+				.put("analysisId", analysisId)
+				.put("status", status)
+				.put("finishedAt", END.toString());
+		snapshot.set("steps", jsonMapper.valueToTree(steps));
+		var result = snapshot.putObject("result");
+		if (success) {
+			result.put("totalScore", 90);
+		} else {
+			snapshot.put("failureCode", "CHECK_FAILED").put("failureReason", "일부 검사를 완료하지 못했습니다.");
+			result.putNull("totalScore");
+		}
+		var areas = result.putArray("areaResults");
+		for (String code : success ? List.of("STRUCTURE", "REGULATION", "EXPRESSION", "CONSISTENCY")
+				: List.of("STRUCTURE")) {
+			areas.addObject().put("areaCode", code);
+		}
+		result.putArray("issueGroups").addObject().put("futureField", "example");
+		var event = jsonMapper.createObjectNode()
+				.put("eventId", UUID.randomUUID().toString())
+				.put("eventType", "ANALYSIS_FINISHED");
+		event.set("snapshot", snapshot);
+		return event;
+	}
+
 	private AnalysisProgressEventRequest
 			event(AnalysisStepCode code, AnalysisStepStatus status, Instant startedAt, Instant finishedAt) {
 		return new AnalysisProgressEventRequest(UUID.randomUUID(), code, status, startedAt, finishedAt, null, null);
 	}
 
-	private int post(AnalysisProgressEventRequest event) throws Exception {
+	private int post(Object event) throws Exception {
 		return send(analysisId, event, CALLBACK_TOKEN).get(10, TimeUnit.SECONDS).statusCode();
 	}
 
-	private CompletableFuture<HttpResponse<Void>> send(long id, AnalysisProgressEventRequest event, String token) {
+	private CompletableFuture<HttpResponse<Void>> send(long id, Object event, String token) {
 		var url = URI.create("http://127.0.0.1:" + port + "/internal/v1/analyses/" + id + "/events");
 		var request =
 				HttpRequest.newBuilder(url).header("Content-Type", "application/json").timeout(Duration.ofSeconds(10));
