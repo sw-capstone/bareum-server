@@ -85,6 +85,7 @@ analysis:
     base-url: ${ANALYSIS_AI_BASE_URL:}
     token: ${BAREUM_AI_INTERNAL_API_TOKEN:}
     timeout: ${ANALYSIS_DISPATCH_TIMEOUT:10s}
+    progress-check-delay: ${ANALYSIS_DISPATCH_PROGRESS_CHECK_DELAY:5m}
 
 report:
   intake:

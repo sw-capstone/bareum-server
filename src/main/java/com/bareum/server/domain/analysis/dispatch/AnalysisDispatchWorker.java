@@ -23,6 +23,7 @@ class AnalysisDispatchWorker {
 	private final AnalysisAiClient analysisAiClient;
 	private final Clock clock;
 	private final Duration duration;
+	private final Duration progressCheckDelay;
 
 	// 처리할 작업이 있는 동안 워커를 돌린다.
 	@Scheduled(fixedDelayString = "${analysis.dispatch.poll-delay:1s}",
@@ -67,8 +68,7 @@ class AnalysisDispatchWorker {
 	private void apply(Job job, Reply reply) {
 		Instant now = clock.instant();
 		switch (reply.outcome()) {
-			case ACCEPTED -> analysisDispatchRepository.accepted(job, now,
-					now.plus(AnalysisDispatchRepository.PROGRESS_CHECK_DELAY));
+			case ACCEPTED -> analysisDispatchRepository.accepted(job, now, now.plus(progressCheckDelay));
 			case FINISHED -> analysisDispatchRepository.accepted(job, now, now);
 			case REVIEW -> review(job, reply.error());
 			case RETRY -> {

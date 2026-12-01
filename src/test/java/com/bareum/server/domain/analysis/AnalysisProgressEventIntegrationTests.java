@@ -30,7 +30,8 @@ import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-	properties = {"analysis.callback.token=test-callback-token", "analysis.dispatch.token=test-dispatch-token"})
+	properties = {"analysis.callback.token=test-callback-token", "analysis.dispatch.token=test-dispatch-token",
+		"ANALYSIS_DISPATCH_PROGRESS_CHECK_DELAY=8m"})
 class AnalysisProgressEventIntegrationTests {
 	private static final String CALLBACK_TOKEN = "test-callback-token";
 	private static final Instant START = Instant.parse("2026-12-01T00:00:00Z");
@@ -94,8 +95,8 @@ class AnalysisProgressEventIntegrationTests {
 		assertEquals(204, second.get(10, TimeUnit.SECONDS).statusCode());
 		var nextCheck = jdbcTemplate.queryForObject("select next_attempt_at from analysis_dispatch where analysis_id=?",
 				(rs, row) -> rs.getTimestamp(1).toInstant(), analysisId);
-		assertFalse(nextCheck.isBefore(before.plusSeconds(299)));
-		assertFalse(nextCheck.isAfter(Instant.now().plusSeconds(301)));
+		assertFalse(nextCheck.isBefore(before.plus(Duration.ofMinutes(8)).minusSeconds(1)));
+		assertFalse(nextCheck.isAfter(Instant.now().plus(Duration.ofMinutes(8)).plusSeconds(1)));
 		assertEquals(1, receiptCount());
 		assertEquals(1, version());
 		assertEquals("PROCESSING", analysisStatus());
