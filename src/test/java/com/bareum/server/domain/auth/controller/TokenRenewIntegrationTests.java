@@ -11,6 +11,8 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -35,6 +37,9 @@ import com.bareum.server.domain.auth.dto.request.EmailLoginRequest;
 import com.bareum.server.domain.auth.service.*;
 import com.bareum.server.domain.member.entity.Member;
 import com.bareum.server.domain.member.repository.MemberRepository;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -251,6 +256,39 @@ class TokenRenewIntegrationTests {
 				200,
 				request("GET", "/api/v1/auth/me", null, "Authorization", "Bearer " + access)
 						.statusCode());
+	}
+
+	@Test
+	void legacyRefreshWithoutPasswordVersionCanRenewAndRotateTokens() throws Exception {
+		var original = issue();
+		var parsed = SignedJWT.parse(original.refreshToken());
+		var claims = new HashMap<>(parsed.getJWTClaimsSet().toJSONObject());
+		claims.remove("password_version");
+		var legacy = new SignedJWT(parsed.getHeader(), JWTClaimsSet.parse(claims));
+		legacy.sign(new MACSigner(Base64.getDecoder().decode("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")));
+		String legacyRefresh = legacy.serialize();
+		assertFalse(legacy.getJWTClaimsSet().getClaims().containsKey("password_version"));
+		assertEquals(1, jdbc.update("UPDATE refresh_token SET refresh_token_hash=? WHERE member_id=?",
+				tokens.hash("refresh", legacyRefresh), member.getId()));
+		when(clock.instant()).thenReturn(NOW.plusSeconds(901));
+
+		var protection = csrf();
+		var response = renew(legacyRefresh, protection);
+		assertEquals(200, response.statusCode(), response.body());
+		String access = json(response).path("accessToken").asString();
+		String nextRefresh = refresh(response);
+		var jwt = tokenJwtForTest();
+		assertEquals(0, jwt.verify(access, "access").orElseThrow().passwordVersion());
+		var verifiedRefresh = jwt.verify(nextRefresh, "refresh").orElseThrow();
+		assertEquals(0, verifiedRefresh.passwordVersion());
+		assertEquals(member.getId(), verifiedRefresh.memberId());
+		assertEquals(jwt.verify(legacyRefresh, "refresh").orElseThrow().family(), verifiedRefresh.family());
+		assertEquals(original.sessionExpiresAt(), verifiedRefresh.expiresAt());
+		assertNotEquals(legacyRefresh, nextRefresh);
+		assertEquals(tokens.hash("refresh", nextRefresh), jdbc.queryForObject(
+				"SELECT refresh_token_hash FROM refresh_token WHERE member_id=?", String.class, member.getId()));
+		assertTrue(sessions.authenticate(access).isPresent());
+		assertEquals(200, renew(nextRefresh, protection).statusCode());
 	}
 
 	@Test
