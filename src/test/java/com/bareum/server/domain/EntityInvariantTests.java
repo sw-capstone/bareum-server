@@ -17,6 +17,7 @@ import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
 import com.bareum.server.domain.analysis.exception.AnalysisErrorCode;
 import com.bareum.server.domain.analysis.exception.AnalysisException;
+import com.bareum.server.domain.analysis.progress.StepProgress;
 import com.bareum.server.domain.member.entity.Member;
 import com.bareum.server.domain.report.body.ReportBody;
 import com.bareum.server.domain.report.body.ReportBody.Block;
@@ -51,6 +52,34 @@ class EntityInvariantTests {
 	void creationRejectsMissingParsedBody() {
 		assertEquals(ReportErrorCode.INVALID_CONTENT,
 				assertThrows(ReportException.class, () -> ReportContent.create(report(), null)).getBaseErrorCode());
+	}
+
+	@Test
+	void stepProgressRequiresFailureDetailsEvenWhenCreatedOutsideTheCallback() {
+		assertEquals(AnalysisErrorCode.INVALID_PROGRESS_EVENT, assertThrows(AnalysisException.class,
+				() -> new StepProgress(AnalysisStepCode.STRUCTURE, AnalysisStepStatus.FAILED,
+						STARTED_AT, STARTED_AT.plusSeconds(1), " ", "model unavailable"))
+				.getBaseErrorCode());
+	}
+
+	@Test
+	void aStepOnlyAppliesItsOwnProgress() {
+		var step = ReportAnalysisStep.create(AnalysisStepCode.STRUCTURE, processingAnalysis());
+		var finishedAt = STARTED_AT.plusSeconds(1);
+		var other = new StepProgress(AnalysisStepCode.REGULATION, AnalysisStepStatus.SUCCEEDED,
+				STARTED_AT, finishedAt, null, null);
+		assertEquals(AnalysisErrorCode.INVALID_PROGRESS_EVENT,
+				assertThrows(AnalysisException.class, () -> step.applyProgress(other)).getBaseErrorCode());
+		assertEquals(AnalysisStepStatus.PENDING, step.getStatus());
+		assertNull(step.getStartedAt());
+
+		var completed = new StepProgress(AnalysisStepCode.STRUCTURE, AnalysisStepStatus.SUCCEEDED,
+				STARTED_AT, finishedAt, null, null);
+		assertTrue(step.applyProgress(completed));
+		assertFalse(step.applyProgress(completed));
+		assertEquals(AnalysisStepStatus.SUCCEEDED, step.getStatus());
+		assertEquals(STARTED_AT, step.getStartedAt());
+		assertEquals(finishedAt, step.getFinishedAt());
 	}
 
 	@Test

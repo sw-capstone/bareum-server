@@ -12,6 +12,15 @@ import com.bareum.server.domain.analysis.entity.AnalysisDispatch;
 import com.bareum.server.domain.analysis.enums.AnalysisDispatchAction;
 
 public interface AnalysisDispatchUpdateRepository extends Repository<AnalysisDispatch, Long> {
+	@Modifying
+	@Query("""
+			update AnalysisDispatch d
+			set d.nextAction = com.bareum.server.domain.analysis.enums.AnalysisDispatchAction.CHECK_PROGRESS,
+			    d.nextAttemptAt = :nextCheck, d.lastError = null, d.leaseToken = null
+			where d.analysisId = :analysisId
+			""")
+	int scheduleProgressCheck(long analysisId, Instant nextCheck);
+
 	// 현재 선점 토큰이 일치하고, 분석이 여전히 PENDING일 때만 다음 행동, 다음 식가, 오류 사유, 토큰 해제를 한 번의 UPDATE로 반영
 	@Modifying
 	@Query("""

@@ -52,6 +52,9 @@ public class ReportAnalysis extends BaseTimeEntity {
 	@Column(name = "status", nullable = false, length = 30)
 	private AnalysisStatus status;
 
+	@Column(name = "progress_version", nullable = false)
+	private long progressVersion;
+
 	@Column(name = "started_at", nullable = true)
 	private Instant startedAt;
 
@@ -99,6 +102,16 @@ public class ReportAnalysis extends BaseTimeEntity {
 		}
 		this.startedAt = Objects.requireNonNull(startedAt, "startedAt");
 		status = AnalysisStatus.PROCESSING;
+		progressVersion++;
+	}
+
+	public void recordStepProgress(Instant firstObservedAt) {
+		if (status == AnalysisStatus.PENDING) {
+			start(firstObservedAt);
+		} else {
+			requireProcessing();
+			progressVersion++;
+		}
 	}
 
 	public void recordScore(BigDecimal totalScore) {

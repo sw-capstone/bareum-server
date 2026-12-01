@@ -41,6 +41,10 @@ public interface ReportAnalysisRepository extends Repository<ReportAnalysis, Lon
 			""")
 	Optional<ReportAnalysis> findOwnedForUpdate(long memberId, long analysisId);
 
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select a from ReportAnalysis a where a.id = :analysisId")
+	Optional<ReportAnalysis> findForProgressUpdate(long analysisId);
+
 	interface PreviousRequest {
 		long getAnalysisId();
 		long getReportId();

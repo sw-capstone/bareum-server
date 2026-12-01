@@ -78,6 +78,8 @@ auth:
 analysis:
   ruleset-version: ${ANALYSIS_RULESET_VERSION:}
   prompt-version: ${ANALYSIS_PROMPT_VERSION:}
+  callback:
+    token: ${ANALYSIS_AI_CALLBACK_TOKEN:}
   dispatch:
     enabled: ${ANALYSIS_DISPATCH_ENABLED:false}
     base-url: ${ANALYSIS_AI_BASE_URL:}
