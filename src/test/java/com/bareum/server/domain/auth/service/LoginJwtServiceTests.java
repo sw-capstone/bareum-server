@@ -29,20 +29,40 @@ class LoginJwtServiceTests {
 
 	@Test
 	void signedTokensSeparatePurposesAndContainOnlyIdentityAndLifetimeClaims() throws Exception {
-		String access = service.issue("access", 7, family, NOW, NOW.plusSeconds(900));
-		String refresh = service.issue("refresh", 7, family, NOW, NOW.plusSeconds(28800));
+		String access = service.issue("access", 7, family, NOW, NOW.plusSeconds(900), 0);
+		String refresh = service.issue("refresh", 7, family, NOW, NOW.plusSeconds(28800), 0);
 		assertEquals(7, service.verify(access, "access").orElseThrow().memberId());
 		assertEquals(family, service.verify(refresh, "refresh").orElseThrow().family());
 		assertTrue(service.verify(access, "refresh").isEmpty());
 		assertTrue(service.verify(refresh, "access").isEmpty());
 		assertTrue(service.verify("A".repeat(43), "access").isEmpty());
 		assertFalse(SignedJWT.parse(access).getJWTClaimsSet().getClaims().containsKey("email"));
-		assertNotEquals(access, service.issue("access", 7, family, NOW, NOW.plusSeconds(900)));
+		assertNotEquals(access, service.issue("access", 7, family, NOW, NOW.plusSeconds(900), 0));
+	}
+
+	@Test
+	void passwordVersionIsPreservedAndNegativeVersionsCannotBeIssued() {
+		String token = service.issue("access", 7, family, NOW, NOW.plusSeconds(900), 3);
+		assertEquals(3, service.verify(token, "access").orElseThrow().passwordVersion());
+		assertThrows(IllegalArgumentException.class,
+				() -> service.issue("access", 7, family, NOW, NOW.plusSeconds(900), -1));
+	}
+
+	@Test
+	void malformedPasswordVersionsAreRejectedEvenWithAValidSignature() throws Exception {
+		var original = SignedJWT.parse(service.issue("access", 7, family, NOW, NOW.plusSeconds(900), 0))
+				.getJWTClaimsSet();
+		for (Object invalid : new Object[] {"1", -1L, 1.5}) {
+			var signed = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.HS256).type(JOSEObjectType.JWT).build(),
+					new JWTClaimsSet.Builder(original).claim("password_version", invalid).build());
+			signed.sign(new MACSigner(Base64.getDecoder().decode(KEY)));
+			assertTrue(service.verify(signed.serialize(), "access").isEmpty());
+		}
 	}
 
 	@Test
 	void expiryBoundaryTamperingAndDifferentSigningKeyAreRejected() {
-		String token = service.issue("access", 7, family, NOW, NOW.plusSeconds(900));
+		String token = service.issue("access", 7, family, NOW, NOW.plusSeconds(900), 0);
 		var expired =
 				new LoginJwtService(new LoginJwtProperties(KEY), Clock.fixed(NOW.plusSeconds(900), ZoneOffset.UTC));
 		assertTrue(expired.verify(token, "access").isEmpty());
@@ -61,14 +81,16 @@ class LoginJwtServiceTests {
 	void missingAndInvalidKeysFailClosedWithoutIncludingTheirValue() {
 		for (String key : new String[] {"", "invalid", Base64.getEncoder().encodeToString(new byte[16])}) {
 			var unavailable = new LoginJwtService(new LoginJwtProperties(key), Clock.fixed(NOW, ZoneOffset.UTC));
-			assertThrows(AuthException.class, () -> unavailable.issue("access", 7, family, NOW, NOW.plusSeconds(900)));
+			assertThrows(AuthException.class,
+					() -> unavailable.issue("access", 7, family, NOW, NOW.plusSeconds(900), 0));
 			assertFalse(new LoginJwtProperties(key).toString().contains("signingKey="));
 		}
 	}
 
 	@Test
 	void correctlySignedTokensWithWrongIssuerAudienceFutureTimeOrFamilyAreRejected() throws Exception {
-		var original = SignedJWT.parse(service.issue("access", 7, family, NOW, NOW.plusSeconds(900))).getJWTClaimsSet();
+		var original =
+				SignedJWT.parse(service.issue("access", 7, family, NOW, NOW.plusSeconds(900), 0)).getJWTClaimsSet();
 		for (var invalid : new JWTClaimsSet[] {
 			new JWTClaimsSet.Builder(original).issuer("other").build(),
 			new JWTClaimsSet.Builder(original).audience("other").build(),
@@ -85,8 +107,8 @@ class LoginJwtServiceTests {
 
 	@Test
 	void expiredRefreshIsAcceptedOnlyForLogout() {
-		String refresh = service.issue("refresh", 7, family, NOW, NOW.plusSeconds(60));
-		String access = service.issue("access", 7, family, NOW, NOW.plusSeconds(60));
+		String refresh = service.issue("refresh", 7, family, NOW, NOW.plusSeconds(60), 0);
+		String access = service.issue("access", 7, family, NOW, NOW.plusSeconds(60), 0);
 		var afterExpiry = new LoginJwtService(new LoginJwtProperties(KEY),
 				Clock.fixed(NOW.plusSeconds(60), ZoneOffset.UTC));
 		assertTrue(afterExpiry.verify(refresh, "refresh").isEmpty());
@@ -97,7 +119,7 @@ class LoginJwtServiceTests {
 
 	@Test
 	void logoutStillChecksSignaturePurposeAndRequiredClaims() throws Exception {
-		var original = SignedJWT.parse(service.issue("refresh", 7, family, NOW, NOW.plusSeconds(900)))
+		var original = SignedJWT.parse(service.issue("refresh", 7, family, NOW, NOW.plusSeconds(900), 0))
 				.getJWTClaimsSet();
 		for (var invalid : new JWTClaimsSet[] {
 			new JWTClaimsSet.Builder(original).issuer("other").build(),
@@ -118,7 +140,8 @@ class LoginJwtServiceTests {
 		foreignKey[0] = 1;
 		var foreign = new LoginJwtService(new LoginJwtProperties(Base64.getEncoder().encodeToString(foreignKey)),
 				Clock.fixed(NOW, ZoneOffset.UTC));
-		assertTrue(service.verifyForLogout(foreign.issue("refresh", 7, family, NOW, NOW.plusSeconds(900))).isEmpty());
+		assertTrue(
+				service.verifyForLogout(foreign.issue("refresh", 7, family, NOW, NOW.plusSeconds(900), 0)).isEmpty());
 	}
 
 }

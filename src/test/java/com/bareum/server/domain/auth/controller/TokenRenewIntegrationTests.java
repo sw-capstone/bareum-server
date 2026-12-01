@@ -11,6 +11,8 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -35,6 +37,9 @@ import com.bareum.server.domain.auth.dto.request.EmailLoginRequest;
 import com.bareum.server.domain.auth.service.*;
 import com.bareum.server.domain.member.entity.Member;
 import com.bareum.server.domain.member.repository.MemberRepository;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -254,6 +259,39 @@ class TokenRenewIntegrationTests {
 	}
 
 	@Test
+	void legacyRefreshWithoutPasswordVersionCanRenewAndRotateTokens() throws Exception {
+		var original = issue();
+		var parsed = SignedJWT.parse(original.refreshToken());
+		var claims = new HashMap<>(parsed.getJWTClaimsSet().toJSONObject());
+		claims.remove("password_version");
+		var legacy = new SignedJWT(parsed.getHeader(), JWTClaimsSet.parse(claims));
+		legacy.sign(new MACSigner(Base64.getDecoder().decode("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")));
+		String legacyRefresh = legacy.serialize();
+		assertFalse(legacy.getJWTClaimsSet().getClaims().containsKey("password_version"));
+		assertEquals(1, jdbc.update("UPDATE refresh_token SET refresh_token_hash=? WHERE member_id=?",
+				tokens.hash("refresh", legacyRefresh), member.getId()));
+		when(clock.instant()).thenReturn(NOW.plusSeconds(901));
+
+		var protection = csrf();
+		var response = renew(legacyRefresh, protection);
+		assertEquals(200, response.statusCode(), response.body());
+		String access = json(response).path("accessToken").asString();
+		String nextRefresh = refresh(response);
+		var jwt = tokenJwtForTest();
+		assertEquals(0, jwt.verify(access, "access").orElseThrow().passwordVersion());
+		var verifiedRefresh = jwt.verify(nextRefresh, "refresh").orElseThrow();
+		assertEquals(0, verifiedRefresh.passwordVersion());
+		assertEquals(member.getId(), verifiedRefresh.memberId());
+		assertEquals(jwt.verify(legacyRefresh, "refresh").orElseThrow().family(), verifiedRefresh.family());
+		assertEquals(original.sessionExpiresAt(), verifiedRefresh.expiresAt());
+		assertNotEquals(legacyRefresh, nextRefresh);
+		assertEquals(tokens.hash("refresh", nextRefresh), jdbc.queryForObject(
+				"SELECT refresh_token_hash FROM refresh_token WHERE member_id=?", String.class, member.getId()));
+		assertTrue(sessions.authenticate(access).isPresent());
+		assertEquals(200, renew(nextRefresh, protection).statusCode());
+	}
+
+	@Test
 	void csrfBootstrapIsPublicHttpOnlyMaskedAndDoesNotCreateServerSession() throws Exception {
 		var response = request("GET", "/api/v1/auth/csrf", null, "Authorization", "Bearer expired");
 		assertEquals(200, response.statusCode(), response.body());
@@ -405,7 +443,7 @@ class TokenRenewIntegrationTests {
 				clock);
 		var claims = jwt.verify(original.refreshToken(), "refresh").orElseThrow();
 		String unregistered = jwt.issue("refresh", claims.memberId(), claims.family(), NOW,
-				original.sessionExpiresAt());
+				original.sessionExpiresAt(), 0);
 		problem(renew(unregistered, csrf()), 401, "AUTH-0021");
 		assertNull(revoked());
 		assertTrue(sessions.authenticate(original.accessToken()).isPresent());
@@ -658,12 +696,13 @@ class TokenRenewIntegrationTests {
 	void renewalFailureRollsBackConsumedHashCounterAndPreviousTokens() {
 		var original = issue();
 		var previous = jdbc.queryForMap("SELECT * FROM refresh_token WHERE member_id=?", member.getId());
-		var next = tokenJwtForTest().issue("refresh", member.getId(), UUID.randomUUID(), NOW, NOW.plusSeconds(28800));
+		var next =
+				tokenJwtForTest().issue("refresh", member.getId(), UUID.randomUUID(), NOW, NOW.plusSeconds(28800), 0);
 		var failingJwt = mock(com.bareum.server.domain.auth.service.LoginJwtService.class);
 		var verified = tokenJwtForTest().verify(original.refreshToken(), "refresh");
 		when(failingJwt.verify(original.refreshToken(), "refresh")).thenReturn(verified);
-		when(failingJwt.issue(eq("refresh"), anyLong(), any(), any(), any())).thenReturn(next);
-		when(failingJwt.issue(eq("access"), anyLong(), any(), any(), any())).thenAnswer(inv -> {
+		when(failingJwt.issue(eq("refresh"), anyLong(), any(), any(), any(), anyLong())).thenReturn(next);
+		when(failingJwt.issue(eq("access"), anyLong(), any(), any(), any(), anyLong())).thenAnswer(inv -> {
 			assertEquals(tokens.hash("refresh", next), jdbc.queryForObject(
 					"SELECT refresh_token_hash FROM refresh_token WHERE member_id=?", String.class, member.getId()));
 			assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM used_refresh_token WHERE token_hash=?",
@@ -675,7 +714,7 @@ class TokenRenewIntegrationTests {
 				renewPolicy, clock);
 		assertThrows(com.bareum.server.domain.auth.exception.AuthException.class,
 				() -> new TransactionTemplate(transactions).execute(status -> isolated.renew(original.refreshToken())));
-		verify(failingJwt).issue(eq("access"), anyLong(), any(), any(), any());
+		verify(failingJwt).issue(eq("access"), anyLong(), any(), any(), any(), anyLong());
 		assertEquals(previous, jdbc.queryForMap("SELECT * FROM refresh_token WHERE member_id=?", member.getId()));
 		assertTrue(sessions.authenticate(original.accessToken()).isPresent());
 		assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM used_refresh_token WHERE token_hash=?", Integer.class,

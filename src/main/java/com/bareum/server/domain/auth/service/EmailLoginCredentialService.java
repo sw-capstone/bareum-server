@@ -7,7 +7,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.bareum.server.domain.auth.exception.AuthErrorCode;
 import com.bareum.server.domain.auth.exception.AuthException;
-import com.bareum.server.domain.member.entity.Member;
 import com.bareum.server.domain.member.enums.MemberStatus;
 import com.bareum.server.domain.member.enums.SignupMethod;
 import com.bareum.server.domain.member.repository.MemberRepository;
@@ -35,7 +34,7 @@ public class EmailLoginCredentialService {
 			throw new AuthException(AuthErrorCode.INVALID_LOGIN_CREDENTIALS);
 		}
 
-		Member member = members.findByEmailIgnoreCase(email).orElse(null);
+		var member = members.findLoginAccountByEmailIgnoreCase(email).orElse(null);
 		if (member == null) {
 			passwordHashes.matches(password, dummyHash);
 			throw new AuthException(AuthErrorCode.INVALID_LOGIN_CREDENTIALS);

@@ -549,7 +549,7 @@ class GoogleSignupIntegrationTests {
 						throw new DataIntegrityViolationException("fixture-private-sql");
 					})
 					.when(sessions)
-					.issueForLockedMember(anyLong());
+					.issueForLockedMember(any(Member.class));
 		authError(AuthErrorCode.GOOGLE_SIGNUP_UNAVAILABLE, input());
 		unchanged();
 		assertEquals(

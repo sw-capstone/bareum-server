@@ -137,7 +137,8 @@ class MemberProfileIntegrationTests {
 		var csrf = request("GET", "/api/v1/auth/csrf", null);
 		String cookie = csrf.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
 		String refresh =
-				jwt.issue("refresh", local.getId(), UUID.randomUUID(), Instant.now(), Instant.now().plusSeconds(900));
+				jwt.issue("refresh", local.getId(), UUID.randomUUID(), Instant.now(), Instant.now().plusSeconds(900),
+						local.getPasswordVersion());
 		var response = request("PATCH", PATH, "{\"name\":\"다른 이름\"}",
 				"Cookie", cookie + "; bareum_refresh=" + refresh,
 				"X-CSRF-TOKEN", mapper.readTree(csrf.body()).path("token").asString());
@@ -212,7 +213,8 @@ class MemberProfileIntegrationTests {
 	}
 
 	private String access(Member member, Instant expiresAt) {
-		return jwt.issue("access", member.getId(), UUID.randomUUID(), expiresAt.minusSeconds(900), expiresAt);
+		return jwt.issue("access", member.getId(), UUID.randomUUID(), expiresAt.minusSeconds(900), expiresAt,
+				member.getPasswordVersion());
 	}
 
 	private HttpResponse<String> change(String body, String access) throws Exception {

@@ -258,7 +258,7 @@ class LogoutIntegrationTests {
 				clock);
 		var claims = jwt.verify(issued.refreshToken(), "refresh").orElseThrow();
 		String unregistered = jwt.issue("refresh", claims.memberId(), claims.family(), NOW,
-				issued.sessionExpiresAt());
+				issued.sessionExpiresAt(), 0);
 		success(logout(unregistered, csrf()));
 		assertNull(revoked(member));
 		assertTrue(sessions.authenticate(issued.accessToken()).isPresent());

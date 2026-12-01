@@ -20,6 +20,7 @@ public interface LoginSessionQueryRepository extends Repository<RevokedLoginSess
 			select new com.bareum.server.global.security.LoginPrincipal(m.id)
 			from Member m
 			where m.id = :memberId and m.status = :status and m.withdrawnAt is null
+			    and m.passwordVersion = :passwordVersion
 			    and not exists (select s.familyId from RevokedLoginSession s
 			        where s.member = m and s.familyId = :family and s.expiresAt > :now)
 			    and not exists (select r.id from RefreshToken r
@@ -28,6 +29,7 @@ public interface LoginSessionQueryRepository extends Repository<RevokedLoginSess
 	Optional<LoginPrincipal> findActivePrincipal(
 		@Param("memberId") long memberId,
 		@Param("family") UUID family,
+		@Param("passwordVersion") long passwordVersion,
 		@Param("now") Instant now,
 		@Param("status") MemberStatus status
 	);
