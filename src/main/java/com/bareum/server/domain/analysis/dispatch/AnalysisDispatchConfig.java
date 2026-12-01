@@ -13,6 +13,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository;
+import com.bareum.server.domain.analysis.service.command.AnalysisStatusRecoveryService;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -37,6 +38,7 @@ class AnalysisDispatchConfig {
 	@Bean
 	AnalysisDispatchWorker analysisDispatchWorker(
 		AnalysisDispatchRepository jobs,
+		AnalysisStatusRecoveryService recovery,
 		Clock clock,
 		JsonMapper mapper,
 		@Qualifier("analysisDispatchHttpClient") HttpClient http,
@@ -54,6 +56,7 @@ class AnalysisDispatchConfig {
 		}
 		var ai = new AnalysisAiClient(http, mapper, baseUrl, token, timeout, clock);
 		// 한 번 선점한 작업이 상태 조회 후 같은 입력을 다시 전송할 수 있다.
-		return new AnalysisDispatchWorker(jobs, ai, clock, timeout.multipliedBy(3).plusSeconds(5), progressCheckDelay);
+		return new AnalysisDispatchWorker(jobs, ai, recovery, clock, timeout.multipliedBy(3).plusSeconds(5),
+				progressCheckDelay);
 	}
 }

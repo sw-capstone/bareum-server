@@ -26,17 +26,28 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import com.bareum.server.domain.analysis.enums.AnalysisAreaCode;
+import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
+import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
+import com.bareum.server.domain.analysis.generation.AnalysisReportGenerationJob;
+import com.bareum.server.domain.analysis.progress.AnalysisFinishedSnapshot;
+import com.bareum.server.domain.analysis.progress.StepProgress;
 import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository;
+import com.bareum.server.domain.analysis.service.command.AnalysisFinishedEventService;
+import com.bareum.server.domain.analysis.service.command.AnalysisProgressEventService;
+import com.bareum.server.domain.analysis.service.command.AnalysisStatusRecoveryService;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @SpringBootTest
 class AnalysisDispatchWorkerIntegrationTests {
@@ -44,6 +55,14 @@ class AnalysisDispatchWorkerIntegrationTests {
 	private JdbcTemplate jdbc;
 	@Autowired
 	private AnalysisDispatchRepository jobs;
+	@Autowired
+	private AnalysisStatusRecoveryService recovery;
+	@Autowired
+	private AnalysisProgressEventService progressEvents;
+	@Autowired
+	private AnalysisFinishedEventService finishedEvents;
+	@Autowired
+	private AnalysisReportGenerationJob reportGeneration;
 	@Value("${analysis.dispatch.progress-check-delay}")
 	private Duration progressCheckDelay;
 	@Autowired
@@ -54,6 +73,7 @@ class AnalysisDispatchWorkerIntegrationTests {
 	private final HttpClient http = HttpClient.newHttpClient();
 	private final List<Call> calls = new CopyOnWriteArrayList<>();
 	private final ConcurrentLinkedQueue<HttpHandler> replies = new ConcurrentLinkedQueue<>();
+	private final List<Long> analyses = new ArrayList<>();
 	private final List<Long> reports = new ArrayList<>();
 	private HttpServer server;
 	private long member;
@@ -88,7 +108,7 @@ class AnalysisDispatchWorkerIntegrationTests {
 		server.start();
 		var base = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
 		var ai = new AnalysisAiClient(http, json, base, "test-token", Duration.ofSeconds(1), clock);
-		worker = new AnalysisDispatchWorker(jobs, ai, clock, Duration.ofSeconds(35), progressCheckDelay);
+		worker = new AnalysisDispatchWorker(jobs, ai, recovery, clock, Duration.ofSeconds(35), progressCheckDelay);
 		member = jdbc.queryForObject(
 				"insert into member(email,name,signup_method) values (?, 'test','LOCAL') returning id",
 				Long.class, UUID.randomUUID() + "@example.invalid");
@@ -99,6 +119,11 @@ class AnalysisDispatchWorkerIntegrationTests {
 	void stop() {
 		server.stop(0);
 		http.close();
+		for (long id : analyses) {
+			jdbc.update("delete from analysis_result_report where report_analysis_id=?", id);
+			jdbc.update("delete from report_analysis_area_result where report_analysis_id=?", id);
+			jdbc.update("delete from report_analysis_step where report_analysis_id=?", id);
+		}
 		for (long report : reports) {
 			jdbc.update(
 					"delete from report_analysis where content_id in (select id from report_content where report_id=?)",
@@ -225,12 +250,12 @@ class AnalysisDispatchWorkerIntegrationTests {
 		var claim = jobs.claim(now, now.plusSeconds(35)).orElseThrow();
 		assertFalse(worker.runOnce());
 		now = now.plusSeconds(35);
-		status(id, "SUCCEEDED");
+		status(id, "QUEUED");
 		worker.runOnce();
 		assertEquals(List.of("GET"), methods());
 		jobs.retry(claim, now, "TIMEOUT");
 		assertTrue(jobs.submission(claim).isEmpty());
-		assertAccepted(id, now);
+		assertAccepted(id, now.plus(progressCheckDelay));
 	}
 
 	@Test
@@ -285,6 +310,257 @@ class AnalysisDispatchWorkerIntegrationTests {
 		assertFalse(worker.runOnce());
 	}
 
+	@Test
+	void restoresMissedStepsWithoutAdvancingTheVersionAgainOrConsumingSubmitAttempts() throws Exception {
+		long id = enqueue();
+		reply(202, "");
+		worker.runOnce();
+		Instant firstCheck = due(id);
+		var start = now;
+		progressEvents.receive(id, UUID.randomUUID(),
+				new StepProgress(AnalysisStepCode.STRUCTURE, AnalysisStepStatus.PROCESSING, start, null, null, null));
+		assertTrue(due(id).isAfter(firstCheck));
+		now = firstCheck;
+		assertFalse(worker.runOnce());
+
+		var running = json.createObjectNode().put("analysisId", id).put("status", "RUNNING");
+		var steps = running.putArray("steps");
+		steps.addObject()
+				.put("stepCode", "STRUCTURE")
+				.put("status", "SUCCEEDED")
+				.put("startedAt", start.toString())
+				.put("finishedAt", start.plusSeconds(1).toString());
+		steps.addObject()
+				.put("stepCode", "REGULATION")
+				.put("status", "PROCESSING")
+				.put("startedAt", start.plusSeconds(2).toString());
+		int before = version(id);
+		for (int i = 0; i < 6; i++) {
+			now = due(id);
+			reply(200, running.toString());
+			assertTrue(worker.runOnce());
+			assertAccepted(id, now.plus(progressCheckDelay));
+			assertEquals(before + 1, version(id));
+		}
+		assertEquals("SUCCEEDED", stepStatus(id, "STRUCTURE"));
+		assertEquals("PROCESSING", stepStatus(id, "REGULATION"));
+		assertEquals("PENDING", stepStatus(id, "EXPRESSION"));
+		assertEquals(1, jdbc.queryForObject("select attempt_count from analysis_dispatch where analysis_id=?",
+				Integer.class, id));
+		assertEquals(1, methods().stream().filter("POST"::equals).count());
+	}
+
+	@Test
+	void transientProgressErrorsRetryOnlyGetAndConfirmedAbsenceRequiresReview() throws Exception {
+		long id = enqueue();
+		reply(202, "");
+		worker.runOnce();
+		now = due(id);
+		replies.add(exchange -> {
+			exchange.getResponseHeaders().add("Retry-After", "600");
+			send(exchange, 503, "");
+		});
+		worker.runOnce();
+		assertEquals(now.plusSeconds(600), due(id));
+		assertEquals("CHECK_PROGRESS", action(id));
+		now = due(id);
+		reply(504, "");
+		worker.runOnce();
+		assertEquals(now.plus(progressCheckDelay), due(id));
+		now = due(id);
+		missing();
+		worker.runOnce();
+		assertEquals("ACCEPTED_ANALYSIS_NOT_FOUND", error(id));
+		assertEquals("REVIEW_REQUIRED", action(id));
+		assertEquals("PROCESSING", analysisStatus(id));
+		assertFalse(worker.runOnce());
+		assertEquals(List.of("POST", "GET", "GET", "GET"), methods());
+	}
+
+	@ParameterizedTest
+	@CsvSource({"SUCCEEDED,202", "SUCCEEDED,503", "PARTIAL_FAILED,202", "FAILED,202", "CANCELLED,202"})
+	void recoversFinalSnapshotAndIgnoresALaterDuplicateCallback(String status, int receipt) throws Exception {
+		long id = enqueue();
+		reply(receipt, "");
+		worker.runOnce();
+		now = due(id);
+		var snapshot = finished(id, status);
+		reply(200, snapshot.toString());
+		assertTrue(worker.runOnce());
+		assertFalse(worker.runOnce());
+		assertEquals(List.of("POST", "GET"), methods());
+		assertEquals(0, jdbc.queryForObject("select count(*) from analysis_progress_event where analysis_id=?",
+				Integer.class, id));
+		assertEquals(0,
+				jdbc.queryForObject("select count(*) from analysis_dispatch where analysis_id=?", Integer.class, id));
+		int after = version(id);
+		finishedEvents.receive(id, UUID.randomUUID(), json.treeToValue(snapshot, AnalysisFinishedSnapshot.class));
+		assertEquals(after, version(id));
+		if (status.equals("SUCCEEDED")) {
+			assertEquals("PROCESSING", stepStatus(id, "REPORT_GENERATION"));
+			assertEquals(4, jdbc.queryForObject(
+					"select count(*) from report_analysis_area_result where report_analysis_id=?", Integer.class, id));
+			assertEquals(90,
+					jdbc.queryForObject("select total_score from report_analysis where id=?", Integer.class, id));
+			reportGeneration.generateNext();
+			reportGeneration.generateNext();
+			assertEquals(1, jdbc.queryForObject(
+					"select count(*) from analysis_result_report where report_analysis_id=?", Integer.class, id));
+		} else {
+			assertEquals(status.equals("CANCELLED") ? "CANCELLED" : "SKIPPED", stepStatus(id, "REPORT_GENERATION"));
+			if (status.equals("PARTIAL_FAILED")) {
+				assertEquals("AI_FAILED",
+						jdbc.queryForObject("select failure_code from report_analysis where id=?", String.class, id));
+				assertEquals(1,
+						jdbc.queryForObject(
+								"select count(*) from report_analysis_area_result where report_analysis_id=?",
+								Integer.class, id));
+			}
+		}
+		assertEquals(status, analysisStatus(id));
+	}
+
+	@Test
+	void callbackDuringGetInvalidatesTheLeaseEvenWhenGetReturnsATerminalSnapshot() throws Exception {
+		long id = enqueue();
+		reply(202, "");
+		worker.runOnce();
+		now = due(id);
+		var snapshot = finished(id, "SUCCEEDED");
+		replies.add(exchange -> {
+			progressEvents.receive(id, UUID.randomUUID(), new StepProgress(AnalysisStepCode.STRUCTURE,
+					AnalysisStepStatus.PROCESSING, now, null, null, null));
+			send(exchange, 200, snapshot.toString());
+		});
+		worker.runOnce();
+		assertEquals("PROCESSING", stepStatus(id, "STRUCTURE"));
+		assertEquals("PENDING", stepStatus(id, "REPORT_GENERATION"));
+		assertEquals("CHECK_PROGRESS", action(id));
+		assertNull(jdbc.queryForObject("select ai_finished_at from report_analysis where id=?", Instant.class, id));
+		now = due(id);
+		replies.add(exchange -> {
+			finishedEvents.receive(id, UUID.randomUUID(), json.treeToValue(snapshot, AnalysisFinishedSnapshot.class));
+			send(exchange, 503, "");
+		});
+		worker.runOnce();
+		assertEquals("PROCESSING", stepStatus(id, "REPORT_GENERATION"));
+		assertEquals(0,
+				jdbc.queryForObject("select count(*) from analysis_dispatch where analysis_id=?", Integer.class, id));
+	}
+
+	@Test
+	void conflictingTerminalResultRollsBackRestoredStepsAndKeepsAReviewableDispatch() throws Exception {
+		long id = enqueue();
+		reply(202, "");
+		worker.runOnce();
+		progressEvents.receive(id, UUID.randomUUID(),
+				new StepProgress(AnalysisStepCode.SCORING, AnalysisStepStatus.FAILED,
+						now, now, "SCORING_FAILED", "채점 실패"));
+		int before = version(id);
+		now = due(id);
+		reply(200, finished(id, "SUCCEEDED").toString());
+		worker.runOnce();
+		assertEquals("REVIEW_REQUIRED", action(id));
+		assertEquals("INCONSISTENT_AI_STATUS", error(id));
+		assertEquals(before, version(id));
+		assertEquals("PENDING", stepStatus(id, "STRUCTURE"));
+		assertEquals("FAILED", stepStatus(id, "SCORING"));
+		assertEquals(0, jdbc.queryForObject(
+				"select count(*) from report_analysis_area_result where report_analysis_id=?", Integer.class, id));
+	}
+
+	@Test
+	void restartedWorkerReclaimsProgressAndDiscardsTheExpiredWorkersSnapshot() throws Exception {
+		long id = enqueue();
+		reply(202, "");
+		worker.runOnce();
+		now = due(id);
+		var old = jobs.claim(now, now.plusSeconds(35)).orElseThrow();
+		assertFalse(worker.runOnce());
+		now = now.plusSeconds(35);
+		var current = jobs.claim(now, now.plusSeconds(35)).orElseThrow();
+		var terminal = json.treeToValue(finished(id, "SUCCEEDED"), AnalysisFinishedSnapshot.class);
+		recovery.restoreFinished(old, terminal);
+		jobs.requireReview(old, now, "STALE");
+		assertEquals("PENDING", stepStatus(id, "REPORT_GENERATION"));
+		assertEquals("CHECK_PROGRESS", action(id));
+		recovery.restoreFinished(current, terminal);
+		assertEquals("PROCESSING", stepStatus(id, "REPORT_GENERATION"));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+		"{\"analysisId\":%d,\"status\":\"SUCCEEDED\",\"steps\":[]}",
+		"{\"analysisId\":%d,\"status\":\"RUNNING\",\"steps\":[null]}",
+		"{\"analysisId\":%d,\"status\":\"RUNNING\",\"steps\":[{\"stepCode\":\"REPORT_GENERATION\",\"status\":\"PENDING\"}]}",
+		"{\"analysisId\":%d,\"status\":\"RUNNING\",\"steps\":[%s,%s]}",
+		"{\"analysisId\":%d,\"status\":\"QUEUED\",\"steps\":[%s]}"
+	})
+	void rejectsInvalidStatusWithoutChangingPreviouslySavedProgress(String body) throws Exception {
+		long id = enqueue();
+		reply(202, "");
+		worker.runOnce();
+		now = due(id);
+		String step = "{\"stepCode\":\"STRUCTURE\",\"status\":\"PROCESSING\",\"startedAt\":\"" + now + "\"}";
+		reply(200, body.formatted(id, step, step));
+		worker.runOnce();
+		assertEquals("REVIEW_REQUIRED", action(id));
+		assertEquals("INVALID_STATUS_RESPONSE", error(id));
+		assertEquals("PENDING", stepStatus(id, "STRUCTURE"));
+		assertEquals(1, version(id));
+	}
+
+	private ObjectNode finished(long id, String status) {
+		var end = now.plusSeconds(10);
+		var snapshot = json.createObjectNode()
+				.put("analysisId", id)
+				.put("status", status)
+				.put("finishedAt", end.toString());
+		var steps = snapshot.putArray("steps");
+		for (var code : AnalysisStepCode.values()) {
+			if (code == AnalysisStepCode.REPORT_GENERATION) {
+				continue;
+			}
+			var step = steps.addObject().put("stepCode", code.name()).put("finishedAt", end.toString());
+			if (status.equals("SUCCEEDED") || status.equals("PARTIAL_FAILED") && code == AnalysisStepCode.STRUCTURE) {
+				step.put("status", "SUCCEEDED").put("startedAt", now.toString());
+			} else if (!status.equals("CANCELLED") && code == AnalysisStepCode.REGULATION) {
+				step.put("status", "FAILED")
+						.put("startedAt", now.toString())
+						.put("failureCode", "CHECK_FAILED")
+						.put("failureReason", "검사 실패");
+			} else {
+				step.put("status", "SKIPPED");
+			}
+		}
+		if (status.equals("FAILED") || status.equals("PARTIAL_FAILED")) {
+			snapshot.put("failureCode", "AI_FAILED").put("failureReason", "검사 실패");
+		}
+		if (status.equals("SUCCEEDED") || status.equals("PARTIAL_FAILED")) {
+			var result = snapshot.putObject("result");
+			result.putArray("issueGroups");
+			var areas = result.putArray("areaResults");
+			if (status.equals("SUCCEEDED")) {
+				result.put("totalScore", 90);
+				for (var code : AnalysisAreaCode.values()) {
+					areas.addObject().put("areaCode", code.name());
+				}
+			} else {
+				areas.addObject().put("areaCode", "STRUCTURE");
+			}
+		}
+		return snapshot;
+	}
+
+	private String stepStatus(long id, String code) {
+		return jdbc.queryForObject("select status from report_analysis_step where report_analysis_id=? and step_code=?",
+				String.class, id, code);
+	}
+
+	private int version(long id) {
+		return jdbc.queryForObject("select progress_version from report_analysis where id=?", Integer.class, id);
+	}
+
 	private long enqueue() {
 		long report = jdbc.queryForObject("insert into report(member_id,report_type) values (?,'PLAN') returning id",
 				Long.class, member);
@@ -296,6 +572,11 @@ class AnalysisDispatchWorkerIntegrationTests {
 				insert into report_analysis(content_id,request_key,ruleset_version,prompt_version,status)
 				values (?,?,'rules-v1','prompt-v1','PENDING') returning id
 				""", Long.class, input, UUID.randomUUID());
+		analyses.add(id);
+		for (var code : AnalysisStepCode.values()) {
+			jdbc.update("insert into report_analysis_step(report_analysis_id,step_code,status) values (?,?,'PENDING')",
+					id, code.name());
+		}
 		jobs.enqueue(id);
 		Instant readyAt = due(id);
 		if (now == null || now.isBefore(readyAt)) {
@@ -305,7 +586,7 @@ class AnalysisDispatchWorkerIntegrationTests {
 	}
 
 	private void status(long id, String status) {
-		reply(200, "{\"analysisId\":" + id + ",\"status\":\"" + status + "\"}");
+		reply(200, "{\"analysisId\":" + id + ",\"status\":\"" + status + "\",\"steps\":[]}");
 	}
 
 	private void missing() {

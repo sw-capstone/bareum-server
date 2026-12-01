@@ -107,7 +107,7 @@ Spring이 잠시 재시작하는 동안에는 자동 재전송으로 콜백을 �
 
 ## Spring이 AI 접수 여부와 진행 상태를 복구하는 방법
 
-Spring은 자신이 발급한 `analysisId`로 AI의 내부 상태 조회 경로를 구성한다. 접수 응답을 잃어도 보고서 전체를 다시 전송하기 전에 AI가 이미 작업을 시작했는지 확인할 수 있다.
+AI가 반환할 상태별 필드와 JSON 예시는 [AI 상태 조회 연동 가이드](../../packages/contracts/analysis-dispatch/1.0.0/ai-status-guide.md)에 정리했다. Spring은 자신이 발급한 `analysisId`로 AI의 내부 상태 조회 경로를 구성한다. 접수 응답을 잃어도 보고서 전체를 다시 전송하기 전에 AI가 이미 작업을 시작했는지 확인할 수 있다.
 
 ### 접수 응답을 받지 못했을 때
 

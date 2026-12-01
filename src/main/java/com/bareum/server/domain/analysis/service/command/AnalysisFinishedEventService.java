@@ -36,16 +36,15 @@ public class AnalysisFinishedEventService {
 		snapshot.validateFor(analysisId);
 		var analysis = reportAnalysisRepository.findForProgressUpdate(analysisId)
 				.orElseThrow(() -> new AnalysisException(AnalysisErrorCode.ANALYSIS_NOT_FOUND));
-		if (reportAnalysisRepository.recordProgressEventIfNew(analysisId, eventId) == 0) {
+		if (reportAnalysisRepository.recordProgressEventIfNew(analysisId, eventId) == 0
+				|| !analysis.isAwaitingAiResult()) {
 			return;
 		}
 		applySnapshot(analysis, snapshot);
+		analysisDispatchUpdateRepository.removeFinishedDispatch(analysisId);
 	}
 
-	private void applySnapshot(ReportAnalysis analysis, AnalysisFinishedSnapshot snapshot) {
-		if (!analysis.isAwaitingAiResult()) {
-			return;
-		}
+	void applySnapshot(ReportAnalysis analysis, AnalysisFinishedSnapshot snapshot) {
 		long analysisId = analysis.getId();
 		var steps = new EnumMap<AnalysisStepCode, ReportAnalysisStep>(AnalysisStepCode.class);
 		reportAnalysisStepRepository.findActiveSteps(analysisId).forEach(step -> steps.put(step.getStepCode(), step));
@@ -82,7 +81,6 @@ public class AnalysisFinishedEventService {
 				analysis.cancel(finishedAt);
 			}
 		}
-		analysisDispatchUpdateRepository.removeFinishedDispatch(analysisId);
 	}
 
 	private void saveResult(ReportAnalysis analysis, AnalysisFinishedSnapshot snapshot) {
