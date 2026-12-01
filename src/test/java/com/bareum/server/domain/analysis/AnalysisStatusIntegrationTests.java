@@ -4,15 +4,18 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import java.math.BigDecimal;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -26,6 +29,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.bareum.server.domain.analysis.enums.AnalysisAreaCode;
@@ -39,6 +44,7 @@ import com.bareum.server.domain.analysis.repository.ReportAnalysisStepRepository
 import com.bareum.server.domain.analysis.service.command.AnalysisFinishedEventService;
 import com.bareum.server.domain.analysis.service.command.AnalysisProgressEventService;
 import com.bareum.server.domain.analysis.service.command.AnalysisStatusRecoveryService;
+import com.bareum.server.domain.analysis.service.query.AnalysisStatusService;
 import com.bareum.server.domain.auth.service.EmailLoginCredentialService.ValidatedMember;
 import com.bareum.server.domain.auth.service.LoginSessionService;
 import com.bareum.server.domain.member.entity.Member;
@@ -68,6 +74,8 @@ class AnalysisStatusIntegrationTests {
 	private AnalysisDispatchRepository dispatch;
 	@Autowired
 	private AnalysisReportGenerationJob generation;
+	@Autowired
+	private AnalysisStatusService statuses;
 	@Autowired
 	private TransactionTemplate tx;
 	@Autowired
@@ -235,6 +243,37 @@ class AnalysisStatusIntegrationTests {
 	}
 
 	@Test
+	void closedTabReleasesItsPollWhileAnalysisContinuesAndReentryShowsTheLatestState() throws Exception {
+		clearInvocations(steps);
+		try (var closedTab = new Socket("127.0.0.1", port)) {
+			closedTab.getOutputStream()
+					.write(("GET /api/v1/analyses/" + id + "/status?afterVersion=0 HTTP/1.1\r\n"
+							+ "Host: 127.0.0.1:" + port + "\r\n" + "Authorization: Bearer " + token + "\r\n"
+							+ "Connection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+			closedTab.getOutputStream().flush();
+			verify(steps, timeout(2000)).findOwnedStatus(owner, id);
+			assertTrue(waiterRegistered());
+		}
+		// 변경이 없어도 대기 시간(3초)이 지나면 닫힌 탭의 대기 요청이 정리돼야 한다.
+		var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+		while (waiterRegistered() && System.nanoTime() < deadline) {
+			Thread.sleep(50);
+		}
+		assertFalse(waiterRegistered());
+
+		var openTab = waiting(0);
+		progress.receive(id, UUID.randomUUID(), succeeded(AnalysisStepCode.STRUCTURE));
+		assertEquals(1, body(openTab).required("version").asLong());
+		progress.receive(id, UUID.randomUUID(), succeeded(AnalysisStepCode.REGULATION));
+		assertFalse(waiterRegistered());
+
+		var reentry = body(get(""));
+		assertEquals(2, reentry.required("version").asLong());
+		assertEquals(29, reentry.required("progress").asInt());
+		assertEquals("SUCCEEDED", reentry.at("/steps/1/status").asString());
+	}
+
+	@Test
 	void partialFailureReturnsCompletedFailedAndSkippedStepsWithTheirReasons() throws Exception {
 		var pending = waiting(0);
 		var end = start.plusSeconds(10);
@@ -279,6 +318,14 @@ class AnalysisStatusIntegrationTests {
 				.stream()
 				.map(parameter -> parameter.required("name").asString())
 				.toList());
+	}
+
+	private boolean waiterRegistered() {
+		AnalysisStatusService target = AopTestUtils.getUltimateTargetObject(statuses);
+		var waiters = (Map<?, ?>)ReflectionTestUtils.getField(target, "waiters");
+		synchronized (waiters) {
+			return waiters.containsKey(id);
+		}
 	}
 
 	private CompletableFuture<HttpResponse<String>> waiting(long version) {
