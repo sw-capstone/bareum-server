@@ -101,6 +101,18 @@ class MemberProfileIntegrationTests {
 	}
 
 	@Test
+	void rejectsNulInTheNameBeforePersistence() throws Exception {
+		String name = "앞" + (char)0 + "뒤";
+		var response = change(mapper.writeValueAsString(Map.of("name", name)),
+				access(local, Instant.now().plusSeconds(900)));
+		assertEquals(400, response.statusCode(), response.body());
+		var problem = mapper.readTree(response.body());
+		assertEquals("COMMON-0002", problem.path("code").asString());
+		assertEquals("name", problem.path("errors").get(0).path("field").asString());
+		assertEquals("기존 이름", members.findById(local.getId()).orElseThrow().getName());
+	}
+
+	@Test
 	void usesTheSameLengthLimitAndPreservesInputAsSignup() throws Exception {
 		String access = access(local, Instant.now().plusSeconds(900));
 		String name = " " + "가".repeat(253) + " ";
@@ -115,6 +127,7 @@ class MemberProfileIntegrationTests {
 		for (String access : List.of("invalid", access(local, Instant.now().minusSeconds(60)))) {
 			var response = change("{\"name\":\"다른 이름\"}", access);
 			assertEquals(401, response.statusCode(), response.body());
+			assertEquals("AUTH-0017", mapper.readTree(response.body()).path("code").asString());
 		}
 		assertEquals("기존 이름", members.findById(local.getId()).orElseThrow().getName());
 	}
@@ -129,6 +142,15 @@ class MemberProfileIntegrationTests {
 				"Cookie", cookie + "; bareum_refresh=" + refresh,
 				"X-CSRF-TOKEN", mapper.readTree(csrf.body()).path("token").asString());
 		assertEquals(401, response.statusCode(), response.body());
+		assertEquals("AUTH-0017", mapper.readTree(response.body()).path("code").asString());
+		assertEquals("기존 이름", members.findById(local.getId()).orElseThrow().getName());
+	}
+
+	@Test
+	void missingBearerAndCsrfTokensAreRejectedByCsrfFirst() throws Exception {
+		var response = request("PATCH", PATH, "{\"name\":\"다른 이름\"}");
+		assertEquals(403, response.statusCode(), response.body());
+		assertEquals("AUTH-0018", mapper.readTree(response.body()).path("code").asString());
 		assertEquals("기존 이름", members.findById(local.getId()).orElseThrow().getName());
 	}
 
@@ -177,6 +199,7 @@ class MemberProfileIntegrationTests {
 		var schema = document.at("/components/schemas/MemberNameUpdateRequest");
 		assertEquals("name", schema.path("required").get(0).asString());
 		assertEquals(255, schema.at("/properties/name/maxLength").asInt());
+		assertEquals("[^\\x00]*", schema.at("/properties/name/pattern").asString());
 	}
 
 	private Member account(SignupMethod method) {
