@@ -69,6 +69,8 @@ develop에 병합
 | `BAREUM_AI_S3_ALLOWED_HOST` | 프로토콜·경로가 없는 소문자 DNS 호스트 이름 |
 | `BAREUM_AI_S3_ALLOWED_KEY_PREFIX` | 비어 있지 않고 `/`로 시작하지 않으며 `/`로 끝나는 원본 키 접두사 |
 
+분석 콜백을 활성화할 때는 서버와 AI의 env에 같은 `ANALYSIS_AI_CALLBACK_TOKEN`을 설정한다. 이 값은 AI가 Spring에 콜백을 보낼 때만 사용한다. Compose가 AI에 주입하는 `BAREUM_AI_CALLBACK_BASE_URL`은 `http://server:8080`이다. 공개 Nginx에서 `/internal/`을 요청하면 `404`를 반환한다.
+
 `bareum-ai/.env.example`에 있는 파일 크기·페이지 수·동시 실행 수·타임아웃 설정도 같은 파일에 기록할 수 있다. 생략 시 AI 코드의 기본값이 적용된다. 명시한 값은 양수여야 하며 최대 파일 크기는 20,000,000바이트, 최대 페이지 수는 60이다. Compose는 `format: raw`를 사용하므로 값에 따옴표를 덧붙이거나 변수 치환을 기대하지 않는다. 중복 키, 잘못된 env 구문, CR·널 문자와 필수값·숫자 형식 오류는 배포를 차단한다. 값은 출력하지 않는다.
 
 Server 릴리스 준비 시 AI env를 권한이 제한된 릴리스 폴더에 먼저 생성하고, 후보 Compose 검증에는 이 파일을 사용한다. 기존 EC2에 `.env.ai`가 없어도 이 순서로 검증할 수 있다. 검증만 하는 실행은 실제 `.env.ai`를 변경하지 않는다. 적용할 때만 `/opt/bareum/infra/env/.env.ai`를 권한 `600`으로 교체하며 기존 파일 또는 파일이 없던 상태를 복구 자료에 기록한다. `AI_ENV_FILE`은 생략하거나 `./env/.env.ai`로 지정한다. 다른 출력 경로는 지원하지 않는다.

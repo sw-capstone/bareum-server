@@ -70,7 +70,9 @@ AI 워커가 동시에 실행할 분석 수와 초과 요청을 대기시키는 
 | Spring → AI | `GET /internal/v1/analyses/{analysisId}/status` | AI가 저장한 최신 단계 상태를 반환한다. 검사가 끝났으면 Spring이 최종 결과를 가져올 수 있어야 한다. 실패 시에는 확보한 결과와 실패 사유를 제공한다. AI가 해당 ID를 접수한 적이 없다고 확인한 경우에만 `404`와 오류 코드 `ANALYSIS_NOT_ACCEPTED`를 함께 반환한다. |
 | AI → Spring | `POST /internal/v1/analyses/{analysisId}/events` | AI가 단계 변경과 검사 종료를 알린다. Spring은 이벤트 반영과 `eventId` 기록을 함께 커밋하고 `204`를 반환한다. 이미 처리한 이벤트를 다시 받으면 같은 `204`를 반환한다. |
 
-Spring은 Docker Compose의 내부 프록시 `http://nginx:8081`을 통해 AI를 호출한다. 이 포트는 호스트에 공개하지 않는다. Spring에 다른 AI 호출 주소를 설정할 때와 AI가 Spring에 콜백을 보낼 때는 HTTPS를 사용한다. 두 방향 모두 `Authorization: Bearer <서비스 토큰>`으로 인증하며, 토큰은 방향별로 따로 발급해 독립적으로 교체할 수 있게 한다.
+Spring은 Docker Compose의 내부 프록시 `http://nginx:8081`을 통해 AI를 호출한다. 이 포트는 호스트에 공개하지 않는다. Spring에 다른 AI 호출 주소를 설정할 때는 HTTPS를 사용한다.
+
+AI 콜백의 목적지는 같은 Compose 네트워크의 Spring이다. Compose가 AI 컨테이너에 `BAREUM_AI_CALLBACK_BASE_URL=http://server:8080`을 지정한다. AI는 이 주소의 `/internal/v1/analyses/{analysisId}/events`로 POST한다. 공개 Nginx는 HTTP와 HTTPS 양쪽에서 `/internal/` 요청에 직접 `404`를 반환한다. 콜백은 AI만 호출하므로 공개 API를 통해 접근할 필요가 없다. 내부 통신에도 두 방향에 각각 별도의 Bearer 토큰을 사용한다.
 
 단계 콜백에는 Spring의 `ANALYSIS_AI_CALLBACK_TOKEN`을 사용한다. AI는 분석별로 같은 이벤트를 재전송할 때 `eventId`와 본문을 유지한다. 완료 이벤트에 시작 시각과 종료 시각을 함께 담으면 시작 이벤트보다 먼저 도착해도 단계를 복원할 수 있다. Spring은 단계 상태가 바뀔 때 화면 조회용 버전을 올린다.
 
