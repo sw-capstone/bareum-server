@@ -13,6 +13,10 @@ import com.bareum.server.domain.analysis.enums.AnalysisDispatchAction;
 
 public interface AnalysisDispatchUpdateRepository extends Repository<AnalysisDispatch, Long> {
 	@Modifying
+	@Query("delete from AnalysisDispatch d where d.analysisId = :analysisId")
+	void removeFinishedDispatch(long analysisId);
+
+	@Modifying
 	@Query("""
 			update AnalysisDispatch d
 			set d.nextAction = com.bareum.server.domain.analysis.enums.AnalysisDispatchAction.CHECK_PROGRESS,

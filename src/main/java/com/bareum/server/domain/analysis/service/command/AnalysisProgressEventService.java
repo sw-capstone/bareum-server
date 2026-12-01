@@ -8,7 +8,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.bareum.server.domain.analysis.enums.AnalysisStatus;
 import com.bareum.server.domain.analysis.exception.AnalysisErrorCode;
 import com.bareum.server.domain.analysis.exception.AnalysisException;
 import com.bareum.server.domain.analysis.progress.StepProgress;
@@ -42,7 +41,7 @@ public class AnalysisProgressEventService {
 		if (reportAnalysisRepository.recordProgressEventIfNew(analysisId, eventId) == 0) {
 			return;
 		}
-		if (analysis.getStatus() != AnalysisStatus.PENDING && analysis.getStatus() != AnalysisStatus.PROCESSING) {
+		if (!analysis.isAwaitingAiResult()) {
 			return;
 		}
 		var step = reportAnalysisStepRepository.findActiveReportStep(analysisId, progress.stepCode())
