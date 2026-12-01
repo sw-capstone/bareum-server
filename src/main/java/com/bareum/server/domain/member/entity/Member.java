@@ -76,6 +76,10 @@ public class Member extends BaseTimeEntity {
 		return status == MemberStatus.DELETED && withdrawnAt != null;
 	}
 
+	public void changeName(String name) {
+		this.name = name;
+	}
+
 	public static Member createLocal(String email, String name, String passwordHash) {
 		if (passwordHash == null || passwordHash.isBlank()) {
 			throw new MemberException(MemberErrorCode.PASSWORD_HASH_REQUIRED);

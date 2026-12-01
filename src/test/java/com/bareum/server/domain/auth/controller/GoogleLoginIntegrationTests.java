@@ -241,6 +241,22 @@ class GoogleLoginIntegrationTests {
 	}
 
 	@Test
+	void googleReloginPreservesTheNameChangedInBareum() throws Exception {
+		linked();
+		var first = login();
+		String access = json(first).path("accessToken").asString();
+		var changed = request("PATCH", "/api/v1/members/me/name", "{\"name\":\"직접 변경한 이름\"}",
+				"Authorization", "Bearer " + access, "Content-Type", "application/json");
+		assertEquals(204, changed.statusCode(), changed.body());
+		var relogin = login();
+		assertEquals(200, relogin.statusCode(), relogin.body());
+		var me = request("GET", "/api/v1/auth/me", null,
+				"Authorization", "Bearer " + json(relogin).path("accessToken").asString());
+		assertEquals(200, me.statusCode(), me.body());
+		assertEquals("직접 변경한 이름", json(me).path("name").asString());
+	}
+
+	@Test
 	void existingSubjectRemainsIdentityWhenGoogleEmailChanges() {
 		var account = linked();
 		var changed = identity("@example.invalid", null);
