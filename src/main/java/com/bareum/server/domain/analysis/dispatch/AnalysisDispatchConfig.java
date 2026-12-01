@@ -16,7 +16,8 @@ import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository;
 
 import tools.jackson.databind.json.JsonMapper;
 
-/** AI 분석 전송 워커를 구성하는 설정 클래스 */
+/** AI 분석 전송 워커와 전용 스케줄러를 구성한다. */
+// TODO(#80) AI 연동이 완료되면 analysis.dispatch.enabled 설정과 활성화 조건을 제거한다.
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "analysis.dispatch.enabled", havingValue = "true")
 class AnalysisDispatchConfig {

@@ -28,14 +28,15 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import com.bareum.server.domain.analysis.dto.request.AnalysisProgressEventRequest;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
+import com.bareum.server.domain.analysis.generation.AnalysisReportGenerationJob;
 import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository;
 
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-	properties = {"analysis.callback.token=test-callback-token", "analysis.dispatch.token=test-dispatch-token",
-		"ANALYSIS_DISPATCH_PROGRESS_CHECK_DELAY=8m"})
+	properties = {"analysis.callback.token=test-callback-token", "analysis.dispatch.enabled=false",
+		"analysis.dispatch.token=test-dispatch-token", "ANALYSIS_DISPATCH_PROGRESS_CHECK_DELAY=8m"})
 class AnalysisProgressEventIntegrationTests {
 	private static final String CALLBACK_TOKEN = "test-callback-token";
 	private static final Instant START = Instant.parse("2026-12-01T00:00:00Z");
@@ -47,6 +48,8 @@ class AnalysisProgressEventIntegrationTests {
 	private AnalysisDispatchRepository analysisDispatchRepository;
 	@Autowired
 	private JsonMapper jsonMapper;
+	@Autowired
+	private AnalysisReportGenerationJob analysisReportGenerationJob;
 	@LocalServerPort
 	private int port;
 	private final HttpClient httpClient = HttpClient.newHttpClient();
@@ -81,6 +84,7 @@ class AnalysisProgressEventIntegrationTests {
 	@AfterEach
 	void cleanUp() {
 		httpClient.close();
+		jdbcTemplate.update("delete from analysis_result_report where report_analysis_id=?", analysisId);
 		jdbcTemplate.update("delete from report_analysis_area_result where report_analysis_id=?", analysisId);
 		jdbcTemplate.update("delete from report_analysis_step where report_analysis_id=?", analysisId);
 		jdbcTemplate.update("delete from report_analysis where id=?", analysisId);
@@ -221,6 +225,41 @@ class AnalysisProgressEventIntegrationTests {
 	}
 
 	@Test
+	void finishedSnapshotRestoresMissedStepsAndGeneratesOnlyOneReport() throws Exception {
+		var event = finishedEvent("SUCCEEDED");
+		assertEquals(401, send(analysisId, event, null).get().statusCode());
+		var first = send(analysisId, event, CALLBACK_TOKEN);
+		var duplicate = send(analysisId, event, CALLBACK_TOKEN);
+		assertEquals(204, first.get().statusCode());
+		assertEquals(204, duplicate.get().statusCode());
+		assertEquals(1, receiptCount());
+		assertEquals(1, version());
+		assertEquals("PROCESSING", analysisStatus());
+		assertEquals("PROCESSING", stepStatus("REPORT_GENERATION"));
+		assertEquals("SUCCEEDED", stepStatus("SCORING"));
+		assertEquals(4, areaCount());
+		assertEquals(0, reportCount());
+		assertEquals(0, jdbcTemplate.queryForObject("select count(*) from analysis_dispatch where analysis_id=?",
+				Integer.class, analysisId));
+		assertEquals("example",
+				jdbcTemplate.queryForObject(
+						"select ai_issue_groups #>> '{0,futureField}' from report_analysis where id=?", String.class,
+						analysisId));
+
+		event.put("eventId", UUID.randomUUID().toString());
+		assertEquals(204, post(event));
+		assertEquals(204, post(event(AnalysisStepCode.STRUCTURE, AnalysisStepStatus.PROCESSING, START, null)));
+		assertEquals(1, version());
+		analysisReportGenerationJob.generateNext();
+		assertEquals("SUCCEEDED", analysisStatus());
+		assertEquals("SUCCEEDED", stepStatus("REPORT_GENERATION"));
+		assertEquals(2, version());
+		assertEquals(204, post(event));
+		analysisReportGenerationJob.generateNext();
+		assertEquals(1, reportCount());
+	}
+
+	@Test
 	void partialFailurePreservesAvailableResultsAndOriginalAiCompletionTime() throws Exception {
 		analysisDispatchRepository.accepted(claim(), END.plusSeconds(1), END.plusSeconds(300));
 		assertEquals(204, post(finishedEvent("PARTIAL_FAILED")));
@@ -298,6 +337,42 @@ class AnalysisProgressEventIntegrationTests {
 		assertEquals(1, jdbcTemplate.queryForObject("""
 				select count(*) from report_analysis where id=? and total_score is null and ai_issue_groups is null
 				""", Integer.class, analysisId));
+	}
+
+	@Test
+	void reportStorageIsRetriedOnceWithoutLosingTheCommittedAiResults() throws Exception {
+		assertEquals(204, post(finishedEvent("SUCCEEDED")));
+		var trigger = "fail_test_report_" + analysisId;
+		jdbcTemplate.execute("""
+				create function %s() returns trigger language plpgsql as $$
+				begin raise exception 'temporary report storage failure' using errcode = '40001'; end; $$
+				""".formatted(trigger));
+		try {
+			jdbcTemplate.execute("""
+					create trigger %s before insert on analysis_result_report for each row
+					when (new.report_analysis_id = %d) execute function %s()
+					""".formatted(trigger, analysisId, trigger));
+			analysisReportGenerationJob.generateNext();
+			assertEquals("PROCESSING", analysisStatus());
+			assertEquals(1,
+					jdbcTemplate.queryForObject(
+							"""
+									select retry_count from report_analysis_step where report_analysis_id=? and step_code='REPORT_GENERATION'
+									""",
+							Integer.class, analysisId));
+			analysisReportGenerationJob.generateNext();
+			assertEquals("REPORT_GENERATION_FAILED", analysisStatus());
+			assertEquals("FAILED", stepStatus("REPORT_GENERATION"));
+			assertEquals(0, reportCount());
+			assertEquals(4, areaCount());
+			assertEquals(90, jdbcTemplate.queryForObject("select total_score from report_analysis where id=?",
+					Integer.class, analysisId));
+			assertEquals(204, post(finishedEvent("SUCCEEDED")));
+			analysisReportGenerationJob.generateNext();
+			assertEquals("REPORT_GENERATION_FAILED", analysisStatus());
+		} finally {
+			jdbcTemplate.execute("drop function " + trigger + "() cascade");
+		}
 	}
 
 	private int areaCount() {

@@ -19,6 +19,20 @@ public interface ReportAnalysisStepRepository extends Repository<ReportAnalysisS
 	List<ReportAnalysisStep> findActiveSteps(long analysisId);
 
 	@Query("""
+			select a.id as analysisId, s.retryCount as retryCount from ReportAnalysisStep s join s.reportAnalysis a
+			where s.stepCode = REPORT_GENERATION and s.status = PROCESSING and a.status = PROCESSING
+			  and a.aiFinishedAt is not null and a.deletedAt is null
+			  and a.content.report.deletedAt is null and a.content.report.intakeCancelledAt is null
+			order by s.id limit 1
+			""")
+	Optional<GenerationAttempt> findNextReportGeneration();
+
+	interface GenerationAttempt {
+		long getAnalysisId();
+		int getRetryCount();
+	}
+
+	@Query("""
 			select s from ReportAnalysisStep s join s.reportAnalysis a join a.content c join c.report r
 			where a.id = :analysisId and s.stepCode = :stepCode and a.deletedAt is null
 			  and r.deletedAt is null and r.intakeCancelledAt is null

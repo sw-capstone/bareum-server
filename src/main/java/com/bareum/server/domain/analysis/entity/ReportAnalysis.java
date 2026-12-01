@@ -152,6 +152,10 @@ public class ReportAnalysis extends BaseTimeEntity {
 		return aiFinishedAt == null && (status == AnalysisStatus.PENDING || status == AnalysisStatus.PROCESSING);
 	}
 
+	public void advanceProgressVersion() {
+		progressVersion++;
+	}
+
 	void requireScoreForReportGeneration() {
 		requireProcessing();
 		if (totalScore == null) {
