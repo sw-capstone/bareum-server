@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.1",
   "info": {
-    "title": "분석 시작 API",
+    "title": "분석 시작과 진행 상태 조회 API",
     "version": "1.0.0"
   },
   "servers": [
@@ -33,6 +33,114 @@
           },
           "code": {
             "type": "string"
+          }
+        }
+      },
+      "AnalysisStatusResponse": {
+        "type": "object",
+        "required": [
+          "analysisId",
+          "status",
+          "version",
+          "progress",
+          "failureCode",
+          "failureReason",
+          "canRetryAnalysis",
+          "steps"
+        ],
+        "properties": {
+          "analysisId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "status": {
+            "enum": [
+              "PENDING",
+              "PROCESSING",
+              "SUCCEEDED",
+              "PARTIAL_FAILED",
+              "REPORT_GENERATION_FAILED",
+              "FAILED",
+              "CANCELLED"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "progress": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "성공한 단계 수 ÷ 7 × 100을 반올림한 값"
+          },
+          "failureCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failureReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "canRetryAnalysis": {
+            "type": "boolean",
+            "description": "검사 전체 또는 부분 실패 후 전체 검사를 다시 요청할 수 있는 상태"
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 7,
+            "maxItems": 7,
+            "description": "STRUCTURE, REGULATION, EXPRESSION, CONSISTENCY, SUGGESTION, SCORING, REPORT_GENERATION 순서",
+            "items": {
+              "type": "object",
+              "required": [
+                "stepCode",
+                "status",
+                "failureCode",
+                "failureReason"
+              ],
+              "properties": {
+                "stepCode": {
+                  "enum": [
+                    "STRUCTURE",
+                    "REGULATION",
+                    "EXPRESSION",
+                    "CONSISTENCY",
+                    "SUGGESTION",
+                    "SCORING",
+                    "REPORT_GENERATION"
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "PENDING",
+                    "PROCESSING",
+                    "SUCCEEDED",
+                    "FAILED",
+                    "CANCELLED",
+                    "SKIPPED"
+                  ]
+                },
+                "failureCode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "failureReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
           }
         }
       }
@@ -137,6 +245,90 @@
           },
           "503": {
             "description": "분석 실행 버전 설정 미완료",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analyses/{analysisId}/status": {
+      "get": {
+        "operationId": "getAnalysisStatus",
+        "summary": "ANALYSIS-002 분석 진행 상태 조회",
+        "description": "본인 분석을 조회한다. afterVersion 생략 시 최신 상태를 즉시 반환한다. 같은 버전이면 다음 커밋을 기다리고, 서로 다른 버전이면 현재 상태로 동기화한다.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysisId",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "afterVersion",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "최신 분석 상태",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisStatusResponse"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "기본 25초의 대기 시간 동안 버전 변경 없음"
+          },
+          "400": {
+            "description": "분석 ID 또는 버전 형식 오류",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 실패",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "본인이 조회할 수 있는 분석이 없음",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "분석 단계 누락 (ANALYSIS-0023)",
             "content": {
               "application/problem+json": {
                 "schema": {

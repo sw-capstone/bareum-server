@@ -35,6 +35,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import com.bareum.server.domain.analysis.enums.AnalysisAreaCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
+import com.bareum.server.domain.analysis.exception.AnalysisErrorCode;
+import com.bareum.server.domain.analysis.exception.AnalysisException;
 import com.bareum.server.domain.analysis.generation.AnalysisReportGenerationJob;
 import com.bareum.server.domain.analysis.progress.AnalysisFinishedSnapshot;
 import com.bareum.server.domain.analysis.progress.StepProgress;
@@ -446,6 +448,35 @@ class AnalysisDispatchWorkerIntegrationTests {
 		assertEquals("PROCESSING", stepStatus(id, "REPORT_GENERATION"));
 		assertEquals(0,
 				jdbc.queryForObject("select count(*) from analysis_dispatch where analysis_id=?", Integer.class, id));
+	}
+
+	@Test
+	void missingStoredStepDuringRecoveryKeepsTheDispatchEligibleForRetry() throws Exception {
+		long id = enqueue();
+		reply(202, "");
+		worker.runOnce();
+		now = due(id);
+		int before = version(id);
+		jdbc.update("delete from report_analysis_step where report_analysis_id=? and step_code='STRUCTURE'", id);
+		var running = json.createObjectNode().put("analysisId", id).put("status", "RUNNING");
+		running.putArray("steps")
+				.addObject()
+				.put("stepCode", "STRUCTURE")
+				.put("status", "PROCESSING")
+				.put("startedAt", now.toString());
+		reply(200, running.toString());
+		var failure = assertThrows(AnalysisException.class, worker::runOnce);
+		assertEquals(AnalysisErrorCode.ANALYSIS_STEPS_INCOMPLETE, failure.getBaseErrorCode());
+		assertEquals("CHECK_PROGRESS", action(id));
+		assertEquals(before, version(id));
+
+		jdbc.update(
+				"insert into report_analysis_step(report_analysis_id,step_code,status) values (?,'STRUCTURE','PENDING')",
+				id);
+		now = due(id);
+		reply(200, running.toString());
+		assertTrue(worker.runOnce());
+		assertEquals("PROCESSING", stepStatus(id, "STRUCTURE"));
 	}
 
 	@Test

@@ -5,13 +5,18 @@ import java.util.UUID;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.context.request.async.DeferredResult;
 
 import com.bareum.server.domain.analysis.dto.request.AnalysisStartRequest;
 import com.bareum.server.domain.analysis.dto.response.AnalysisStartResponse;
+import com.bareum.server.domain.analysis.dto.response.AnalysisStatusResponse;
 import com.bareum.server.global.security.LoginPrincipal;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -22,6 +27,8 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 
 @Tag(name = "Analysis", description = "보고서 분석")
 @SecurityRequirement(name = "bearerAuth")
@@ -58,6 +65,36 @@ public interface AnalysisControllerDocs {
 	ResponseEntity<AnalysisStartResponse> start(
 		@Valid @RequestBody AnalysisStartRequest request,
 		@RequestHeader("Idempotency-Key") UUID requestKey,
+		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
+	);
+
+	@Operation(operationId = "getAnalysisStatus",
+		summary = "분석 진행 상태 조회",
+		description = "ANALYSIS-002. 첫 조회와 버전이 다른 요청은 즉시 응답합니다. 버전이 같으면 변경을 기다립니다.")
+	@GetMapping(value = "/{analysisId}/status", produces = MediaType.APPLICATION_JSON_VALUE)
+	@ApiResponse(responseCode = "200",
+		description = "최신 분석 상태와 7개 단계",
+		content = @Content(schema = @Schema(implementation = AnalysisStatusResponse.class)))
+	@ApiResponse(responseCode = "204", description = "대기 시간 동안 상태 변경 없음", content = @Content)
+	@ApiResponse(responseCode = "400",
+		description = "분석 ID 또는 버전 형식 오류",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/BadRequestProblemDetail")))
+	@ApiResponse(responseCode = "401",
+		description = "인증 실패",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "404",
+		description = "본인이 조회할 수 있는 분석이 없음",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "500",
+		description = "분석 단계 누락 (ANALYSIS-0023)",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	DeferredResult<ResponseEntity<AnalysisStatusResponse>> status(
+		@Positive @PathVariable long analysisId,
+		@PositiveOrZero @RequestParam(required = false) Long afterVersion,
 		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
 	);
 }

@@ -100,7 +100,10 @@ public record AnalysisFinishedSnapshot(
 	}
 
 	public Instant firstObservedAt() {
-		return steps.stream().map(StepProgress::firstObservedAt).min(Instant::compareTo).orElseThrow();
+		return steps.stream()
+				.map(StepProgress::firstObservedAt)
+				.min(Instant::compareTo)
+				.orElseThrow(AnalysisFinishedSnapshot::invalidSnapshot);
 	}
 
 	private static AnalysisException invalidSnapshot() {

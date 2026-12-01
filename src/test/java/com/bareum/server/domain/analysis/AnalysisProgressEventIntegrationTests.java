@@ -193,10 +193,33 @@ class AnalysisProgressEventIntegrationTests {
 	}
 
 	@Test
+	void callbacksDistinguishMissingStepsFromADeletedReport() throws Exception {
+		jdbcTemplate.update("delete from report_analysis_step where report_analysis_id=?", analysisId);
+		var callbacks = List.of(event(AnalysisStepCode.STRUCTURE, AnalysisStepStatus.PROCESSING, START, null),
+				finishedEvent("SUCCEEDED"));
+		for (Object callback : callbacks) {
+			var response = send(analysisId, callback, CALLBACK_TOKEN).get(10, TimeUnit.SECONDS);
+			assertEquals(500, response.statusCode());
+			assertEquals("ANALYSIS-0023", jsonMapper.readTree(response.body()).required("code").asString());
+		}
+		assertEquals(0, receiptCount());
+		assertEquals(0, version());
+
+		jdbcTemplate.update("update report set deleted_at=now() where id=?", reportId);
+		for (Object callback : callbacks) {
+			var response = send(analysisId, callback, CALLBACK_TOKEN).get(10, TimeUnit.SECONDS);
+			assertEquals(404, response.statusCode());
+			assertEquals("ANALYSIS-0014", jsonMapper.readTree(response.body()).required("code").asString());
+		}
+	}
+
+	@Test
 	void rollsBackEventStepAndVersionTogetherAndAcceptsRedelivery() throws Exception {
 		var completed = event(AnalysisStepCode.SUGGESTION, AnalysisStepStatus.SUCCEEDED, START, END);
 		jdbcTemplate.update("delete from analysis_dispatch where analysis_id=?", analysisId);
-		assertEquals(500, post(completed));
+		var response = send(analysisId, completed, CALLBACK_TOKEN).get(10, TimeUnit.SECONDS);
+		assertEquals(500, response.statusCode());
+		assertEquals("ANALYSIS-0024", jsonMapper.readTree(response.body()).required("code").asString());
 		assertEquals("PENDING", stepStatus("SUGGESTION"));
 		assertEquals("PENDING", analysisStatus());
 		assertEquals(0, version());
@@ -433,7 +456,7 @@ class AnalysisProgressEventIntegrationTests {
 		return send(analysisId, event, CALLBACK_TOKEN).get(10, TimeUnit.SECONDS).statusCode();
 	}
 
-	private CompletableFuture<HttpResponse<Void>> send(long id, Object event, String token) {
+	private CompletableFuture<HttpResponse<String>> send(long id, Object event, String token) {
 		var url = URI.create("http://127.0.0.1:" + port + "/internal/v1/analyses/" + id + "/events");
 		var request =
 				HttpRequest.newBuilder(url).header("Content-Type", "application/json").timeout(Duration.ofSeconds(10));
@@ -442,7 +465,7 @@ class AnalysisProgressEventIntegrationTests {
 		}
 		return httpClient.sendAsync(
 				request.POST(HttpRequest.BodyPublishers.ofString(jsonMapper.writeValueAsString(event))).build(),
-				HttpResponse.BodyHandlers.discarding());
+				HttpResponse.BodyHandlers.ofString());
 	}
 
 	private long version() {

@@ -76,6 +76,8 @@ auth:
       enabled: ${EMAIL_VERIFICATION_OUTBOX_ENABLED:true}
 
 analysis:
+  status:
+    poll-timeout: ${ANALYSIS_STATUS_POLL_TIMEOUT:25s}
   ruleset-version: ${ANALYSIS_RULESET_VERSION:}
   prompt-version: ${ANALYSIS_PROMPT_VERSION:}
   callback:

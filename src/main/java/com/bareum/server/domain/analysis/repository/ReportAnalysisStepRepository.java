@@ -5,12 +5,39 @@ import java.util.Optional;
 
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.bareum.server.domain.analysis.entity.ReportAnalysisStep;
+import com.bareum.server.domain.analysis.enums.AnalysisStatus;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
+import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
 
 public interface ReportAnalysisStepRepository extends Repository<ReportAnalysisStep, Long> {
 	ReportAnalysisStep save(ReportAnalysisStep step);
+
+	@Transactional(readOnly = true)
+	@Query("""
+			select a.progressVersion as version, a.status as analysisStatus,
+			       a.failureCode as analysisFailureCode, a.failureReason as analysisFailureReason,
+			       s.stepCode as stepCode, s.status as stepStatus,
+			       s.failureCode as stepFailureCode, s.failureReason as stepFailureReason
+			from ReportAnalysis a join a.content c join c.report r
+			left join ReportAnalysisStep s on s.reportAnalysis = a
+			where a.id = :analysisId and r.member.id = :memberId and a.deletedAt is null
+			  and r.deletedAt is null and r.intakeCancelledAt is null
+			""")
+	List<StatusRow> findOwnedStatus(long memberId, long analysisId);
+
+	interface StatusRow {
+		long getVersion();
+		AnalysisStatus getAnalysisStatus();
+		String getAnalysisFailureCode();
+		String getAnalysisFailureReason();
+		AnalysisStepCode getStepCode();
+		AnalysisStepStatus getStepStatus();
+		String getStepFailureCode();
+		String getStepFailureReason();
+	}
 
 	@Query("""
 			select s from ReportAnalysisStep s join s.reportAnalysis a join a.content c join c.report r

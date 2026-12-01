@@ -32,7 +32,9 @@ public enum AnalysisErrorCode implements BaseErrorCode {
 	SUCCESSFUL_ANALYSIS_EXISTS(HttpStatus.CONFLICT, "ANALYSIS-0019", "이 본문에는 이미 완료된 분석이 있습니다."),
 	EXECUTION_VERSIONS_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "ANALYSIS-0020", "분석 실행 버전 설정이 준비되지 않았습니다."),
 	INVALID_PROGRESS_EVENT(HttpStatus.UNPROCESSABLE_CONTENT, "ANALYSIS-0021", "분석 단계와 진행 이벤트의 내용이 일치하지 않습니다."),
-	INVALID_FINISHED_SNAPSHOT(HttpStatus.UNPROCESSABLE_CONTENT, "ANALYSIS-0022", "분석 종료 결과가 올바르지 않습니다.");
+	INVALID_FINISHED_SNAPSHOT(HttpStatus.UNPROCESSABLE_CONTENT, "ANALYSIS-0022", "분석 종료 결과가 올바르지 않습니다."),
+	ANALYSIS_STEPS_INCOMPLETE(HttpStatus.INTERNAL_SERVER_ERROR, "ANALYSIS-0023", "분석 단계가 누락됐습니다."),
+	ANALYSIS_DISPATCH_MISSING(HttpStatus.INTERNAL_SERVER_ERROR, "ANALYSIS-0024", "분석 진행 확인을 예약할 전송 작업이 없습니다.");
 
 	private final HttpStatus httpStatus;
 	private final String code;

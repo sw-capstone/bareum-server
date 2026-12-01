@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.function.Consumer;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.RecoverableDataAccessException;
@@ -15,6 +16,7 @@ import com.bareum.server.domain.analysis.entity.ReportAnalysisStep;
 import com.bareum.server.domain.analysis.enums.AnalysisStatus;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
+import com.bareum.server.domain.analysis.progress.AnalysisProgressChanged;
 import com.bareum.server.domain.analysis.repository.AnalysisResultReportRepository;
 import com.bareum.server.domain.analysis.repository.ReportAnalysisRepository;
 import com.bareum.server.domain.analysis.repository.ReportAnalysisStepRepository;
@@ -26,6 +28,7 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @RequiredArgsConstructor
 public class AnalysisReportGenerationJob {
+	private final ApplicationEventPublisher events;
 	private final ReportAnalysisRepository reportAnalysisRepository;
 	private final ReportAnalysisStepRepository reportAnalysisStepRepository;
 	private final AnalysisResultReportRepository analysisResultReportRepository;
@@ -77,6 +80,7 @@ public class AnalysisReportGenerationJob {
 					.ifPresent(step -> {
 						operation.accept(step);
 						step.getReportAnalysis().advanceProgressVersion();
+						events.publishEvent(new AnalysisProgressChanged(step.getReportAnalysis()));
 					});
 		});
 	}

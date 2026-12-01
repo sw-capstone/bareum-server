@@ -5,12 +5,14 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.bareum.server.domain.analysis.entity.ReportAnalysis;
 import com.bareum.server.domain.analysis.enums.AnalysisDispatchAction;
+import com.bareum.server.domain.analysis.progress.AnalysisProgressChanged;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -19,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 @Repository
 @RequiredArgsConstructor
 public class AnalysisDispatchRepository {
+	private final ApplicationEventPublisher events;
 	private final JdbcTemplate jdbc;
 	private final EntityManager entityManager;
 	private final AnalysisDispatchUpdateRepository updates;
@@ -92,6 +95,7 @@ public class AnalysisDispatchRepository {
 		if (analysis != null && analysis.getDeletedAt() == null
 				&& finish(job, AnalysisDispatchAction.CHECK_PROGRESS, nextCheck, null)) {
 			analysis.start(now);
+			events.publishEvent(new AnalysisProgressChanged(analysis));
 		}
 	}
 
