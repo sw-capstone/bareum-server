@@ -41,7 +41,8 @@ class AnalysisDispatchConfig {
 		@Qualifier("analysisDispatchHttpClient") HttpClient http,
 		@Value("${analysis.dispatch.base-url}") URI baseUrl,
 		@Value("${analysis.dispatch.token}") String token,
-		@Value("${analysis.dispatch.timeout:10s}") Duration timeout
+		@Value("${analysis.dispatch.timeout:10s}") Duration timeout,
+		@Value("${analysis.dispatch.progress-check-delay}") Duration progressCheckDelay
 	) {
 		boolean internalProxy = "http".equalsIgnoreCase(baseUrl.getScheme())
 				&& "nginx".equalsIgnoreCase(baseUrl.getHost()) && baseUrl.getPort() == 8081;
@@ -52,6 +53,6 @@ class AnalysisDispatchConfig {
 		}
 		var ai = new AnalysisAiClient(http, mapper, baseUrl, token, timeout, clock);
 		// 한 번 선점한 작업이 상태 조회 후 같은 입력을 다시 전송할 수 있다.
-		return new AnalysisDispatchWorker(jobs, ai, clock, timeout.multipliedBy(3).plusSeconds(5));
+		return new AnalysisDispatchWorker(jobs, ai, clock, timeout.multipliedBy(3).plusSeconds(5), progressCheckDelay);
 	}
 }

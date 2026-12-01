@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -43,6 +44,8 @@ class AnalysisDispatchWorkerIntegrationTests {
 	private JdbcTemplate jdbc;
 	@Autowired
 	private AnalysisDispatchRepository jobs;
+	@Value("${analysis.dispatch.progress-check-delay}")
+	private Duration progressCheckDelay;
 	@Autowired
 	private JsonMapper json;
 
@@ -85,7 +88,7 @@ class AnalysisDispatchWorkerIntegrationTests {
 		server.start();
 		var base = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
 		var ai = new AnalysisAiClient(http, json, base, "test-token", Duration.ofSeconds(1), clock);
-		worker = new AnalysisDispatchWorker(jobs, ai, clock, Duration.ofSeconds(35));
+		worker = new AnalysisDispatchWorker(jobs, ai, clock, Duration.ofSeconds(35), progressCheckDelay);
 		member = jdbc.queryForObject(
 				"insert into member(email,name,signup_method) values (?, 'test','LOCAL') returning id",
 				Long.class, UUID.randomUUID() + "@example.invalid");
