@@ -1,6 +1,7 @@
 package com.bareum.server.domain.analysis.repository;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -19,6 +20,8 @@ import lombok.RequiredArgsConstructor;
 @Repository
 @RequiredArgsConstructor
 public class AnalysisDispatchRepository {
+	public static final Duration PROGRESS_CHECK_DELAY = Duration.ofMinutes(5);
+
 	private final JdbcTemplate jdbc;
 	private final EntityManager entityManager;
 	private final AnalysisDispatchUpdateRepository updates;

@@ -18,7 +18,6 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 class AnalysisDispatchWorker {
 	private static final int MAX_SUBMIT_ROUNDS = 4;
-	private static final Duration PROGRESS_CHECK_DELAY = Duration.ofMinutes(5);
 
 	private final AnalysisDispatchRepository analysisDispatchRepository;
 	private final AnalysisAiClient analysisAiClient;
@@ -68,7 +67,8 @@ class AnalysisDispatchWorker {
 	private void apply(Job job, Reply reply) {
 		Instant now = clock.instant();
 		switch (reply.outcome()) {
-			case ACCEPTED -> analysisDispatchRepository.accepted(job, now, now.plus(PROGRESS_CHECK_DELAY));
+			case ACCEPTED -> analysisDispatchRepository.accepted(job, now,
+					now.plus(AnalysisDispatchRepository.PROGRESS_CHECK_DELAY));
 			case FINISHED -> analysisDispatchRepository.accepted(job, now, now);
 			case REVIEW -> review(job, reply.error());
 			case RETRY -> {

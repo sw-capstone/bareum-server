@@ -9,6 +9,7 @@ import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
 import com.bareum.server.domain.analysis.exception.AnalysisErrorCode;
 import com.bareum.server.domain.analysis.exception.AnalysisException;
+import com.bareum.server.domain.analysis.progress.StepProgress;
 import com.bareum.server.global.entity.BaseTimeEntity;
 
 import jakarta.persistence.Column;
@@ -79,6 +80,38 @@ public class ReportAnalysisStep extends BaseTimeEntity {
 
 	public static ReportAnalysisStep create(AnalysisStepCode stepCode, ReportAnalysis reportAnalysis) {
 		return new ReportAnalysisStep(stepCode, reportAnalysis);
+	}
+
+	public boolean applyProgress(StepProgress progress) {
+		if (stepCode != progress.stepCode()) {
+			throw new AnalysisException(AnalysisErrorCode.INVALID_PROGRESS_EVENT);
+		}
+		if (status == progress.status()) {
+			return false;
+		}
+		if (status != AnalysisStepStatus.PENDING && status != AnalysisStepStatus.PROCESSING) {
+			if (progress.status() == AnalysisStepStatus.PROCESSING) {
+				return false;
+			}
+			throw new AnalysisException(AnalysisErrorCode.INVALID_PROGRESS_EVENT);
+		}
+		if (status == AnalysisStepStatus.PROCESSING && (progress.status() == AnalysisStepStatus.SKIPPED
+				|| progress.finishedAt().isBefore(startedAt))) {
+			throw new AnalysisException(AnalysisErrorCode.INVALID_PROGRESS_EVENT);
+		}
+		// 시작 알림보다 종료 알림이 먼저 도착하면 시작 시각도 함께 반영한다.
+		if (status == AnalysisStepStatus.PENDING && progress.startedAt() != null && progress.finishedAt() != null) {
+			start(progress.startedAt());
+		}
+		switch (progress.status()) {
+			case PROCESSING -> start(progress.startedAt());
+			case SUCCEEDED -> succeed(progress.finishedAt());
+			case FAILED -> fail(progress.failureCode(), progress.failureReason(), progress.finishedAt());
+			case CANCELLED -> cancel(progress.finishedAt());
+			case SKIPPED -> skip(progress.finishedAt());
+			case PENDING -> throw new AnalysisException(AnalysisErrorCode.INVALID_PROGRESS_EVENT);
+		}
+		return true;
 	}
 
 	public void start(Instant startedAt) {
