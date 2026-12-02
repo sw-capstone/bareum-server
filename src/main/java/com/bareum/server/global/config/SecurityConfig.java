@@ -79,6 +79,7 @@ public class SecurityConfig {
 										"/api/v1/reports/*/source",
 										"/api/v1/auth/login/email",
 										"/api/v1/auth/signup",
+										"/api/v1/auth/password/reset",
 										"/api/v1/auth/email-verification",
 										"/api/v1/auth/email-verification/code",
 										"/api/v1/auth/email-verification/resend")
@@ -100,6 +101,8 @@ public class SecurityConfig {
 						c -> c.authenticationEntryPoint(entry).accessDeniedHandler(denied))
 				.authorizeHttpRequests(
 						c -> c.dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR)
+								.permitAll()
+								.requestMatchers(HttpMethod.PATCH, "/api/v1/auth/password/reset")
 								.permitAll()
 								.requestMatchers(
 										HttpMethod.POST,

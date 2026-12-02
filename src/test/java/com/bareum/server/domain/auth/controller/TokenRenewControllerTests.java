@@ -33,7 +33,7 @@ class TokenRenewControllerTests {
 						mock(CurrentUserService.class),
 						new LoginCookieFactory(properties, Clock.systemUTC()), service, mock(LogoutService.class),
 						mock(com.bareum.server.domain.auth.service.GoogleLoginService.class),
-						mock(GoogleSignupService.class), Clock.systemUTC());
+						mock(GoogleSignupService.class), mock(PasswordResetService.class), Clock.systemUTC());
 		var mvc = MockMvcBuilders.standaloneSetup(controller)
 				.setControllerAdvice(new GlobalExceptionHandler())
 				.build();

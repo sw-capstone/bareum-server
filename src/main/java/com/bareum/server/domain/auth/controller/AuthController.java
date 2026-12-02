@@ -11,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.bareum.server.domain.auth.dto.request.EmailLoginRequest;
 import com.bareum.server.domain.auth.dto.request.GoogleLoginRequest;
 import com.bareum.server.domain.auth.dto.request.GoogleSignupRequest;
+import com.bareum.server.domain.auth.dto.request.PasswordResetRequest;
 import com.bareum.server.domain.auth.dto.response.CsrfTokenResponse;
 import com.bareum.server.domain.auth.dto.response.CurrentUserResponse;
 import com.bareum.server.domain.auth.dto.response.EmailLoginResponse;
@@ -31,6 +33,7 @@ import com.bareum.server.domain.auth.service.GoogleLoginService;
 import com.bareum.server.domain.auth.service.GoogleSignupService;
 import com.bareum.server.domain.auth.service.LoginCookieFactory;
 import com.bareum.server.domain.auth.service.LogoutService;
+import com.bareum.server.domain.auth.service.PasswordResetService;
 import com.bareum.server.domain.auth.service.TokenRenewService;
 import com.bareum.server.global.security.LoginPrincipal;
 
@@ -50,6 +53,7 @@ public class AuthController implements AuthControllerDocs {
 	private final LogoutService logoutService;
 	private final GoogleLoginService googleLoginService;
 	private final GoogleSignupService googleSignupService;
+	private final PasswordResetService passwordResetService;
 	private final Clock clock;
 
 	@PostMapping(value = "/login/email", consumes = "application/json")
@@ -67,6 +71,16 @@ public class AuthController implements AuthControllerDocs {
 	public ResponseEntity<CurrentUserResponse> me(@AuthenticationPrincipal LoginPrincipal principal) {
 		var member = currentUsers.get(principal.memberId());
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(CurrentUserResponse.from(member));
+	}
+
+	@PatchMapping(value = "/password/reset", consumes = "application/json")
+	public ResponseEntity<Void> resetPassword(@Valid @RequestBody PasswordResetRequest request) {
+		passwordResetService.reset(request);
+		return ResponseEntity.noContent()
+				.cacheControl(CacheControl.noStore())
+				.header("Pragma", "no-cache")
+				.header(HttpHeaders.SET_COOKIE, cookies.expireRefreshCookie(), cookies.expireCsrfCookie())
+				.build();
 	}
 
 	@PostMapping("/token/renew")

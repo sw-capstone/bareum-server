@@ -32,6 +32,7 @@ class LogoutControllerTests {
 				mock(CurrentUserService.class),
 				new LoginCookieFactory(properties, Clock.systemUTC()), mock(TokenRenewService.class), service,
 				mock(com.bareum.server.domain.auth.service.GoogleLoginService.class), mock(GoogleSignupService.class),
+				mock(PasswordResetService.class),
 				Clock.systemUTC());
 		var mvc = MockMvcBuilders.standaloneSetup(controller)
 				.setControllerAdvice(new GlobalExceptionHandler())
@@ -56,6 +57,7 @@ class LogoutControllerTests {
 				mock(CurrentUserService.class),
 				new LoginCookieFactory(properties, Clock.systemUTC()), mock(TokenRenewService.class), service,
 				mock(com.bareum.server.domain.auth.service.GoogleLoginService.class), mock(GoogleSignupService.class),
+				mock(PasswordResetService.class),
 				Clock.systemUTC());
 		var request = new MockHttpServletRequest();
 		request.setCookies(new Cookie("bareum_refresh", "one"), new Cookie("bareum_refresh", "two"));

@@ -6,6 +6,7 @@ import org.springframework.security.web.csrf.CsrfToken;
 import com.bareum.server.domain.auth.dto.request.EmailLoginRequest;
 import com.bareum.server.domain.auth.dto.request.GoogleLoginRequest;
 import com.bareum.server.domain.auth.dto.request.GoogleSignupRequest;
+import com.bareum.server.domain.auth.dto.request.PasswordResetRequest;
 import com.bareum.server.domain.auth.dto.response.CsrfTokenResponse;
 import com.bareum.server.domain.auth.dto.response.CurrentUserResponse;
 import com.bareum.server.domain.auth.dto.response.EmailLoginResponse;
@@ -25,6 +26,32 @@ import jakarta.servlet.http.HttpServletRequest;
 
 @Tag(name = "Auth", description = "회원가입 및 인증")
 public interface AuthControllerDocs {
+	@Operation(summary = "비밀번호 찾기 - 새 비밀번호 저장", description = """
+			AUTH-010. 로그인 없이 PASSWORD_RESET 인증 완료 증명을 본문에 전달합니다.
+			이메일은 대소문자를 구분하지 않습니다. Access·Refresh·CSRF 토큰은 필요하지 않습니다.
+			가입과 같은 비밀번호 정책을 적용하며 현재 비밀번호와 같은 값은 거부합니다.
+			성공하면 대상 회원의 모든 기존 Access·Refresh를 무효화하고 현재 브라우저의 인증 쿠키를 삭제합니다.
+			자동 로그인하지 않습니다. 프론트는 성공 후 보관한 로그인 정보와 인증 증명을 지우고 로그인 이동을 제공합니다.
+			""")
+	@ApiResponse(responseCode = "204", description = "변경 완료. 본문 없음", content = @Content)
+	@ApiResponse(responseCode = "400",
+		description = "입력 오류, 인증 증명 무효·만료·재사용, Google 전용 계정 또는 현재 비밀번호와 동일",
+		content = @Content(mediaType = "application/problem+json",
+			schema = @Schema(ref = "#/components/schemas/BadRequestProblemDetail")))
+	@ApiResponse(responseCode = "403",
+		description = "제한·탈퇴 처리 중인 계정",
+		content = @Content(mediaType = "application/problem+json",
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "404",
+		description = "가입된 이메일 없음",
+		content = @Content(mediaType = "application/problem+json",
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "500",
+		description = "저장 실패. 비밀번호·증명 소비·세션 변경 롤백",
+		content = @Content(mediaType = "application/problem+json",
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	ResponseEntity<Void> resetPassword(PasswordResetRequest request);
+
 	@Operation(
 		summary = "이메일 로그인",
 		description = """
