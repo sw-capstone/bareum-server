@@ -57,6 +57,7 @@ RFC 6202가 예로 든 30초에 5초 여유를 둔 초기값이다. 배포 환�
 | --- | --- |
 | Spring이 보고서 전체를 한 작업으로 보내고 AI는 접수 후 `202`를 반환한다. 상세 검사 결과는 마지막에 한 번 받는다. | 검사는 하나의 보고서를 기준으로 수행한다. 접수와 완료를 분리하면 검사 중에도 Spring 전송 워커가 다음 보고서를 보낼 수 있다. |
 | AI는 단계가 바뀔 때 Spring 내부 API에 HTTP 콜백을 보낸다. | 진행 화면에는 구조 검사 완료 같은 중간 상태가 필요하다. AI가 변경 시점에 짧은 요청으로 알려주면 Spring은 상세 결과가 준비되기 전에도 그 상태를 저장하고 대기 중인 프론트에 전달할 수 있다. |
+| 모든 콜백 본문에 `eventType`을 명시한다. 단계 변경은 `STEP_PROGRESS`와 `stepCode`, `status`를 보내고, 검사 종료는 `ANALYSIS_FINISHED`와 `snapshot`을 보낸다. | 같은 주소에서 두 요청을 구분하고, 타입이 누락되거나 알 수 없는 값이면 이벤트를 저장하기 전에 `400`으로 거절한다. |
 | Spring은 인스턴스 1개에서 분석 전송 전용 스레드 1개를 사용한다. | 스레드가 맡는 범위는 AI의 접수 응답까지다. 한 건을 전송한 뒤 앞선 검사가 진행되는 동안 다음 건을 보낼 수 있고, 다른 예약 작업의 스레드도 점유하지 않는다. |
 | Spring이 발급한 `analysisId`를 AI 작업의 중복 접수 방지 키로 쓴다. 같은 분석을 다시 보낼 때도 이 ID와 입력을 유지한다. | AI가 접수한 직후 응답이 유실돼도 두 요청이 같은 분석임을 식별해 같은 보고서의 검사가 두 번 실행되는 일을 막을 수 있다. |
 
@@ -70,7 +71,11 @@ AI 워커가 동시에 실행할 분석 수와 초과 요청을 대기시키는 
 | Spring → AI | `GET /internal/v1/analyses/{analysisId}/status` | AI가 저장한 최신 단계 상태를 반환한다. 검사가 끝났으면 Spring이 최종 결과를 가져올 수 있어야 한다. 실패 시에는 확보한 결과와 실패 사유를 제공한다. AI가 해당 ID를 접수한 적이 없다고 확인한 경우에만 `404`와 오류 코드 `ANALYSIS_NOT_ACCEPTED`를 함께 반환한다. |
 | AI → Spring | `POST /internal/v1/analyses/{analysisId}/events` | AI가 단계 변경과 검사 종료를 알린다. Spring은 이벤트 반영과 `eventId` 기록을 함께 커밋하고 `204`를 반환한다. 이미 처리한 이벤트를 다시 받으면 같은 `204`를 반환한다. |
 
-Spring은 Docker Compose의 내부 프록시 `http://nginx:8081`을 통해 AI를 호출한다. 이 포트는 호스트에 공개하지 않는다. Spring에 다른 AI 호출 주소를 설정할 때와 AI가 Spring에 콜백을 보낼 때는 HTTPS를 사용한다. 두 방향 모두 `Authorization: Bearer <서비스 토큰>`으로 인증하며, 토큰은 방향별로 따로 발급해 독립적으로 교체할 수 있게 한다.
+Spring은 Docker Compose의 내부 프록시 `http://nginx:8081`을 통해 AI를 호출한다. 이 포트는 호스트에 공개하지 않는다. Spring에 다른 AI 호출 주소를 설정할 때는 HTTPS를 사용한다.
+
+AI 콜백의 목적지는 같은 Compose 네트워크의 Spring이다. Compose가 AI 컨테이너에 `BAREUM_AI_CALLBACK_BASE_URL=http://server:8080`을 지정한다. AI는 이 주소의 `/internal/v1/analyses/{analysisId}/events`로 POST한다. 공개 Nginx는 HTTP와 HTTPS 양쪽에서 `/internal/` 요청에 직접 `404`를 반환한다. 콜백은 AI만 호출하므로 공개 API를 통해 접근할 필요가 없다. 내부 통신에도 두 방향에 각각 별도의 Bearer 토큰을 사용한다.
+
+단계 콜백에는 Spring의 `ANALYSIS_AI_CALLBACK_TOKEN`을 사용한다. AI는 분석별로 같은 이벤트를 재전송할 때 `eventId`와 본문을 유지한다. 완료 이벤트에 시작 시각과 종료 시각을 함께 담으면 시작 이벤트보다 먼저 도착해도 단계를 복원할 수 있다. Spring은 단계 상태가 바뀔 때 화면 조회용 버전을 올린다.
 
 ### AI 콜백 발송과 재시도
 
@@ -102,7 +107,7 @@ Spring이 잠시 재시작하는 동안에는 자동 재전송으로 콜백을 �
 
 ## Spring이 AI 접수 여부와 진행 상태를 복구하는 방법
 
-Spring은 자신이 발급한 `analysisId`로 AI의 내부 상태 조회 경로를 구성한다. 접수 응답을 잃어도 보고서 전체를 다시 전송하기 전에 AI가 이미 작업을 시작했는지 확인할 수 있다.
+AI가 반환할 상태별 필드와 JSON 예시는 [AI 상태 조회 연동 가이드](../../packages/contracts/analysis-dispatch/1.0.0/ai-status-guide.md)에 정리했다. Spring은 자신이 발급한 `analysisId`로 AI의 내부 상태 조회 경로를 구성한다. 접수 응답을 잃어도 보고서 전체를 다시 전송하기 전에 AI가 이미 작업을 시작했는지 확인할 수 있다.
 
 ### 접수 응답을 받지 못했을 때
 

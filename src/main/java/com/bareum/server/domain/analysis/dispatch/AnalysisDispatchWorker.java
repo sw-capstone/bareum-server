@@ -6,10 +6,17 @@ import java.time.Instant;
 
 import org.springframework.scheduling.annotation.Scheduled;
 
-import com.bareum.server.domain.analysis.dispatch.AnalysisAiClient.Outcome;
+import com.bareum.server.domain.analysis.dispatch.AnalysisAiClient.Finished;
+import com.bareum.server.domain.analysis.dispatch.AnalysisAiClient.Progress;
+import com.bareum.server.domain.analysis.dispatch.AnalysisAiClient.Receipt;
 import com.bareum.server.domain.analysis.dispatch.AnalysisAiClient.Reply;
+import com.bareum.server.domain.analysis.dispatch.AnalysisAiClient.Retry;
+import com.bareum.server.domain.analysis.dispatch.AnalysisAiClient.Review;
+import com.bareum.server.domain.analysis.enums.AnalysisDispatchAction;
+import com.bareum.server.domain.analysis.exception.AnalysisException;
 import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository;
 import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository.Job;
+import com.bareum.server.domain.analysis.service.command.AnalysisStatusRecoveryService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,12 +25,13 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 class AnalysisDispatchWorker {
 	private static final int MAX_SUBMIT_ROUNDS = 4;
-	private static final Duration PROGRESS_CHECK_DELAY = Duration.ofMinutes(5);
 
 	private final AnalysisDispatchRepository analysisDispatchRepository;
 	private final AnalysisAiClient analysisAiClient;
+	private final AnalysisStatusRecoveryService recovery;
 	private final Clock clock;
 	private final Duration duration;
+	private final Duration progressCheckDelay;
 
 	// 처리할 작업이 있는 동안 워커를 돌린다.
 	@Scheduled(fixedDelayString = "${analysis.dispatch.poll-delay:1s}",
@@ -43,13 +51,17 @@ class AnalysisDispatchWorker {
 			return false;
 		}
 		Job job = claimed.get();
+		if (job.action() == AnalysisDispatchAction.CHECK_PROGRESS) {
+			apply(job, analysisAiClient.check(job.analysisId()));
+			return true;
+		}
 		if (job.attempt() > MAX_SUBMIT_ROUNDS + 1) {
 			review(job, "ACCEPTANCE_UNCONFIRMED");
 			return true;
 		}
-		if (job.verifyFirst()) {
+		if (job.action() == AnalysisDispatchAction.CHECK_ACCEPTANCE) {
 			var receipt = analysisAiClient.check(job.analysisId());
-			if (receipt.outcome() != Outcome.NOT_ACCEPTED) {
+			if (receipt != Receipt.NOT_ACCEPTED) {
 				apply(job, receipt);
 				return true;
 			}
@@ -67,33 +79,46 @@ class AnalysisDispatchWorker {
 
 	private void apply(Job job, Reply reply) {
 		Instant now = clock.instant();
-		switch (reply.outcome()) {
-			case ACCEPTED -> analysisDispatchRepository.accepted(job, now, now.plus(PROGRESS_CHECK_DELAY));
-			case FINISHED -> analysisDispatchRepository.accepted(job, now, now);
-			case REVIEW -> review(job, reply.error());
-			case RETRY -> {
-				if (job.attempt() > MAX_SUBMIT_ROUNDS) {
-					review(job, reply.error());
-					return;
-				}
-				int delaySeconds = switch (job.attempt()) {
-					case 1 -> 1;
-					case 2 -> 2;
-					default -> 4;
-				};
-				Instant next = now.plusSeconds(delaySeconds);
-				if (reply.retryAfter() != null && reply.retryAfter().isAfter(next)) {
-					next = reply.retryAfter();
-				}
-				analysisDispatchRepository.retry(job, next, reply.error());
+		try {
+			switch (reply) {
+				case Receipt.ACCEPTED -> analysisDispatchRepository.accepted(job, now, now.plus(progressCheckDelay));
+				case Receipt.NOT_ACCEPTED -> review(job, "ACCEPTED_ANALYSIS_NOT_FOUND");
+				case Progress progress ->
+					recovery.restoreProgress(job, progress.steps(), now, now.plus(progressCheckDelay));
+				case Finished finished -> recovery.restoreFinished(job, finished.snapshot());
+				case Review review -> review(job, review.error());
+				case Retry retry -> retry(job, retry, now);
 			}
-			case NOT_ACCEPTED -> throw new IllegalStateException("미접수 응답은 전송 여부를 결정할 때 처리합니다.");
+		} catch (AnalysisException inconsistentStatus) {
+			review(job, "INCONSISTENT_AI_STATUS");
 		}
+	}
+
+	private void retry(Job job, Retry retry, Instant now) {
+		Instant next;
+		if (job.action() == AnalysisDispatchAction.CHECK_PROGRESS) {
+			next = now.plus(progressCheckDelay);
+		} else {
+			if (job.attempt() > MAX_SUBMIT_ROUNDS) {
+				review(job, retry.error());
+				return;
+			}
+			int seconds = switch (job.attempt()) {
+				case 1 -> 1;
+				case 2 -> 2;
+				default -> 4;
+			};
+			next = now.plusSeconds(seconds);
+		}
+		if (retry.retryAfter() != null && retry.retryAfter().isAfter(next)) {
+			next = retry.retryAfter();
+		}
+		analysisDispatchRepository.retry(job, next, retry.error());
 	}
 
 	private void review(Job job, String error) {
 		if (analysisDispatchRepository.requireReview(job, clock.instant(), error)) {
-			log.warn("AI 분석 접수 확인 필요 analysisId={} reason={}", job.analysisId(), error);
+			log.warn("AI 분석 상태 확인 필요 analysisId={} reason={}", job.analysisId(), error);
 		}
 	}
 }

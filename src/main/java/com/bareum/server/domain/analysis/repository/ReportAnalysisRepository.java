@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 
@@ -40,6 +41,17 @@ public interface ReportAnalysisRepository extends Repository<ReportAnalysis, Lon
 			where a.id = :analysisId and upload.member.id = :memberId and upload.deletedAt is null
 			""")
 	Optional<ReportAnalysis> findOwnedForUpdate(long memberId, long analysisId);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select a from ReportAnalysis a where a.id = :analysisId")
+	Optional<ReportAnalysis> findForProgressUpdate(long analysisId);
+
+	@Modifying
+	@Query(value = """
+			insert into analysis_progress_event (analysis_id, event_id) values (:analysisId, :eventId)
+			on conflict (analysis_id, event_id) do nothing
+			""", nativeQuery = true)
+	int recordProgressEventIfNew(long analysisId, UUID eventId);
 
 	interface PreviousRequest {
 		long getAnalysisId();

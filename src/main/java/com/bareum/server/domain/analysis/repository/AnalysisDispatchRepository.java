@@ -31,34 +31,43 @@ public class AnalysisDispatchRepository {
 	// 워커가 DB에서 작업 한 건 선점했을 때 claim()이 돌려주는 레코드
 	public record Job(
 		long analysisId,
-		boolean verifyFirst,
+		AnalysisDispatchAction action,
 		int attempt,
 		UUID token
 	) {
+		public AnalysisDispatchAction claimedAction() {
+			return action == AnalysisDispatchAction.SUBMIT ? AnalysisDispatchAction.CHECK_ACCEPTANCE : action;
+		}
 	}
 
-	// 지금 처리할 작업 한 건 선점 - 작업 선택, 선점 토큰 발급 결과 저장, 시도 횟수 증가를 SQL 한 문장으로 처리
+	// 작업 선택과 선점을 한 문장으로 처리한다. 진행 조회는 전송 시도 횟수에서 제외한다.
 	public Optional<Job> claim(Instant now, Instant leaseUntil) {
 		var token = UUID.randomUUID();
 		// 선점 직후 재시작해도 다음 워커는 POST의 도착 여부부터 확인한다.
-		return jdbc.query("""
-				with candidate as (
-				    select d.analysis_id, d.next_action from analysis_dispatch d
-				    join report_analysis a on a.id = d.analysis_id
-				    join report_content c on c.id = a.content_id
-				    join report r on r.id = c.report_id
-				    where d.next_action in ('SUBMIT', 'CHECK_ACCEPTANCE') and d.next_attempt_at <= ?
-				      and a.status = 'PENDING' and a.deleted_at is null
-				      and r.deleted_at is null and r.intake_cancelled_at is null
-				    order by d.next_attempt_at, d.analysis_id limit 1 for update of d skip locked
-				)
-				update analysis_dispatch d set next_action = 'CHECK_ACCEPTANCE', lease_token = ?,
-				    next_attempt_at = ?, attempt_count = d.attempt_count + 1
-				from candidate where d.analysis_id = candidate.analysis_id
-				returning d.analysis_id, candidate.next_action, d.attempt_count
-				""", (rs, row) -> new Job(rs.getLong(1),
-				AnalysisDispatchAction.valueOf(rs.getString(2)) == AnalysisDispatchAction.CHECK_ACCEPTANCE,
-				rs.getInt(3), token), Timestamp.from(now), token, Timestamp.from(leaseUntil))
+		return jdbc
+				.query("""
+						with candidate as (
+						    select d.analysis_id, d.next_action from analysis_dispatch d
+						    join report_analysis a on a.id = d.analysis_id
+						    join report_content c on c.id = a.content_id
+						    join report r on r.id = c.report_id
+						    where d.next_attempt_at <= ? and a.deleted_at is null and a.ai_finished_at is null
+						      and ((d.next_action in ('SUBMIT', 'CHECK_ACCEPTANCE') and a.status = 'PENDING')
+						           or (d.next_action = 'CHECK_PROGRESS' and a.status = 'PROCESSING'))
+						      and r.deleted_at is null and r.intake_cancelled_at is null
+						    order by d.next_attempt_at, d.analysis_id limit 1 for update of d skip locked
+						)
+						update analysis_dispatch d set lease_token = ?, next_attempt_at = ?,
+						    next_action = case when candidate.next_action = 'SUBMIT' then 'CHECK_ACCEPTANCE'
+						                       else candidate.next_action end,
+						    attempt_count = d.attempt_count + case when candidate.next_action = 'CHECK_PROGRESS' then 0 else 1 end
+						from candidate where d.analysis_id = candidate.analysis_id
+						returning d.analysis_id, candidate.next_action, d.attempt_count
+						""",
+						(rs, row) -> new Job(rs.getLong(1),
+								AnalysisDispatchAction.valueOf(rs.getString(2)),
+								rs.getInt(3), token),
+						Timestamp.from(now), token, Timestamp.from(leaseUntil))
 				.stream()
 				.findFirst();
 	}
@@ -86,10 +95,10 @@ public class AnalysisDispatchRepository {
 		}
 	}
 
-	// 다음 행동을 CHECK_ACCEPTANCE으로 두고, 워커가 계산한 재시도 시각과 오류 사유 저장
+	// 접수 확인 또는 진행 조회를 같은 종류의 GET으로 다시 예약한다.
 	@Transactional
 	public void retry(Job job, Instant nextAttempt, String error) {
-		finish(job, AnalysisDispatchAction.CHECK_ACCEPTANCE, nextAttempt, error);
+		finish(job, job.claimedAction(), nextAttempt, error);
 	}
 
 	// 자동 처리 멈춰야 하면 REVIEW_REQUIRED와 오류 사유를 저장. 분석 자체를 FAILED로 바꾸지는 않음
@@ -99,6 +108,7 @@ public class AnalysisDispatchRepository {
 	}
 
 	private boolean finish(Job job, AnalysisDispatchAction nextAction, Instant nextAttempt, String error) {
-		return updates.finishClaim(job.analysisId(), job.token(), nextAction, nextAttempt, error) == 1;
+		return updates.finishClaim(job.analysisId(), job.token(), job.claimedAction(), nextAction, nextAttempt,
+				error) == 1;
 	}
 }

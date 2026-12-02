@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.1",
   "info": {
-    "title": "AI 분석 접수 및 접수 확인",
+    "title": "AI 분석 접수와 상태 조회",
     "version": "1.0.0"
   },
   "servers": [
@@ -55,33 +55,18 @@
         ],
         "responses": {
           "200": {
-            "description": "접수 확인에 사용하는 필드. 단계 상태와 최종 결과가 추가될 수 있다.",
+            "description": "AI가 저장한 현재 상태. 종료 상태는 ANALYSIS_FINISHED 콜백의 snapshot 객체와 같은 형식이다.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "analysisId",
-                    "status"
-                  ],
-                  "properties": {
-                    "analysisId": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": 1
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ActiveStatus"
                     },
-                    "status": {
-                      "type": "string",
-                      "enum": [
-                        "QUEUED",
-                        "RUNNING",
-                        "SUCCEEDED",
-                        "PARTIAL_FAILED",
-                        "FAILED",
-                        "CANCELLED"
-                      ]
+                    {
+                      "$ref": "#/components/schemas/FinishedSnapshot"
                     }
-                  }
+                  ]
                 }
               }
             }
@@ -108,6 +93,17 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "저장된 상태를 일시적으로 확인할 수 없다.",
+            "headers": {
+              "Retry-After": {
+                "description": "재조회까지 기다릴 초 또는 HTTP 날짜",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -162,6 +158,460 @@
           "content": {
             "$ref": "../../report-content/1.0.0/content.schema.json"
           }
+        }
+      },
+      "ActiveStatus": {
+        "type": "object",
+        "required": [
+          "analysisId",
+          "status",
+          "steps"
+        ],
+        "properties": {
+          "analysisId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "status": {
+            "enum": [
+              "QUEUED",
+              "RUNNING"
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "$ref": "#/components/schemas/StepProgress"
+            },
+            "description": "현재까지 관측한 AI 단계별 최신 상태. 각 stepCode는 한 번만 보낸다."
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "QUEUED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "steps": {
+                  "maxItems": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "StepProgress": {
+        "type": "object",
+        "required": [
+          "stepCode",
+          "status"
+        ],
+        "properties": {
+          "stepCode": {
+            "enum": [
+              "STRUCTURE",
+              "REGULATION",
+              "EXPRESSION",
+              "CONSISTENCY",
+              "SUGGESTION",
+              "SCORING"
+            ]
+          },
+          "status": {
+            "enum": [
+              "PROCESSING",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELLED",
+              "SKIPPED"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failureCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 30
+          },
+          "failureReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "PROCESSING"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "startedAt"
+              ],
+              "properties": {
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "finishedAt": {
+                  "type": "null"
+                }
+              }
+            },
+            "else": {
+              "required": [
+                "finishedAt"
+              ],
+              "properties": {
+                "finishedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "SUCCEEDED",
+                    "FAILED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "startedAt"
+              ],
+              "properties": {
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "SKIPPED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "startedAt": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "FAILED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "failureCode",
+                "failureReason"
+              ],
+              "properties": {
+                "failureCode": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "maxLength": 30
+                },
+                "failureReason": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "failureCode": {
+                  "type": "null"
+                },
+                "failureReason": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "FinishedSnapshot": {
+        "type": "object",
+        "required": [
+          "analysisId",
+          "status",
+          "finishedAt",
+          "steps"
+        ],
+        "properties": {
+          "analysisId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "status": {
+            "enum": [
+              "SUCCEEDED",
+              "PARTIAL_FAILED",
+              "FAILED",
+              "CANCELLED"
+            ]
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failureCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 30
+          },
+          "failureReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 6,
+            "maxItems": 6,
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/StepProgress"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "SUCCEEDED",
+                        "FAILED",
+                        "CANCELLED",
+                        "SKIPPED"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "description": "AI 6개 단계를 각각 한 번 포함한다. 각 단계 종료 시각은 전체 finishedAt 이하여야 한다."
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "FAILED",
+                    "PARTIAL_FAILED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "failureCode",
+                "failureReason"
+              ],
+              "properties": {
+                "failureCode": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "maxLength": 30
+                },
+                "failureReason": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "failureCode": {
+                  "type": "null"
+                },
+                "failureReason": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "SUCCEEDED",
+                    "PARTIAL_FAILED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "result"
+              ],
+              "properties": {
+                "result": {
+                  "$ref": "#/components/schemas/AnalysisResult"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "SUCCEEDED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "steps": {
+                  "items": {
+                    "properties": {
+                      "status": {
+                        "const": "SUCCEEDED"
+                      }
+                    }
+                  }
+                },
+                "result": {
+                  "required": [
+                    "totalScore"
+                  ],
+                  "properties": {
+                    "totalScore": {
+                      "type": "number"
+                    },
+                    "areaResults": {
+                      "minItems": 4
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AnalysisResult": {
+        "type": "object",
+        "required": [
+          "areaResults",
+          "issueGroups"
+        ],
+        "properties": {
+          "totalScore": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 999.99,
+            "multipleOf": 0.01
+          },
+          "areaResults": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/components/schemas/AreaResult"
+            },
+            "description": "실제 시작한 영역만 한 번씩 보낸다."
+          },
+          "issueGroups": {
+            "type": "array",
+            "items": {}
+          }
+        },
+        "description": "취소를 제외하고 SCORING이 성공했을 때만 totalScore에 점수를 넣는다."
+      },
+      "AreaResult": {
+        "type": "object",
+        "required": [
+          "areaCode"
+        ],
+        "properties": {
+          "areaCode": {
+            "enum": [
+              "STRUCTURE",
+              "REGULATION",
+              "EXPRESSION",
+              "CONSISTENCY"
+            ]
+          },
+          "deductionScore": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 999.99,
+            "multipleOf": 0.01
+          },
+          "resultDetail": {}
         }
       }
     }

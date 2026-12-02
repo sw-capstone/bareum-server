@@ -78,11 +78,16 @@ auth:
 analysis:
   ruleset-version: ${ANALYSIS_RULESET_VERSION:}
   prompt-version: ${ANALYSIS_PROMPT_VERSION:}
+  callback:
+    token: ${ANALYSIS_AI_CALLBACK_TOKEN:}
   dispatch:
     enabled: ${ANALYSIS_DISPATCH_ENABLED:false}
     base-url: ${ANALYSIS_AI_BASE_URL:}
     token: ${BAREUM_AI_INTERNAL_API_TOKEN:}
     timeout: ${ANALYSIS_DISPATCH_TIMEOUT:10s}
+    progress-check-delay: ${ANALYSIS_DISPATCH_PROGRESS_CHECK_DELAY:5m}
+  report-generation:
+    poll-delay: ${ANALYSIS_REPORT_GENERATION_POLL_DELAY:1s}
 
 report:
   intake:

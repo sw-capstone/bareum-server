@@ -5,6 +5,9 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import com.bareum.server.domain.analysis.enums.AnalysisStatus;
 import com.bareum.server.domain.analysis.exception.AnalysisErrorCode;
 import com.bareum.server.domain.analysis.exception.AnalysisException;
@@ -25,6 +28,7 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import tools.jackson.databind.JsonNode;
 
 /** 고정된 보고서 본문을 기준으로 분석 요청과 처리 상태를 저장한다. */
 @Entity
@@ -48,9 +52,19 @@ public class ReportAnalysis extends BaseTimeEntity {
 	@Column(name = "total_score", nullable = true, precision = 5, scale = 2)
 	private BigDecimal totalScore;
 
+	@Column(name = "ai_finished_at")
+	private Instant aiFinishedAt;
+
+	@JdbcTypeCode(SqlTypes.JSON)
+	@Column(name = "ai_issue_groups", columnDefinition = "jsonb")
+	private JsonNode aiIssueGroups;
+
 	@Enumerated(EnumType.STRING)
 	@Column(name = "status", nullable = false, length = 30)
 	private AnalysisStatus status;
+
+	@Column(name = "progress_version", nullable = false)
+	private long progressVersion;
 
 	@Column(name = "started_at", nullable = true)
 	private Instant startedAt;
@@ -99,12 +113,21 @@ public class ReportAnalysis extends BaseTimeEntity {
 		}
 		this.startedAt = Objects.requireNonNull(startedAt, "startedAt");
 		status = AnalysisStatus.PROCESSING;
+		progressVersion++;
+	}
+
+	public void recordStepProgress(Instant firstObservedAt) {
+		if (status == AnalysisStatus.PENDING) {
+			start(firstObservedAt);
+		} else {
+			requireProcessing();
+			progressVersion++;
+		}
 	}
 
 	public void recordScore(BigDecimal totalScore) {
 		requireProcessing();
-		if (totalScore == null || totalScore.signum() < 0 || totalScore.precision() - totalScore.scale() > 3
-				|| totalScore.stripTrailingZeros().scale() > 2) {
+		if (!isStorableScore(totalScore)) {
 			throw new AnalysisException(AnalysisErrorCode.INVALID_SCORE);
 		}
 		if (this.totalScore == null) {
@@ -112,6 +135,25 @@ public class ReportAnalysis extends BaseTimeEntity {
 		} else if (this.totalScore.compareTo(totalScore) != 0) {
 			throw new AnalysisException(AnalysisErrorCode.INVALID_SCORE);
 		}
+	}
+
+	public static boolean isStorableScore(BigDecimal score) {
+		return score != null && score.signum() >= 0 && score.precision() - score.scale() <= 3
+				&& score.stripTrailingZeros().scale() <= 2;
+	}
+
+	public void recordAiCompletion(Instant finishedAt, JsonNode issueGroups) {
+		requireProcessing();
+		aiFinishedAt = Objects.requireNonNull(finishedAt);
+		aiIssueGroups = issueGroups == null ? null : issueGroups.deepCopy();
+	}
+
+	public boolean isAwaitingAiResult() {
+		return aiFinishedAt == null && (status == AnalysisStatus.PENDING || status == AnalysisStatus.PROCESSING);
+	}
+
+	public void advanceProgressVersion() {
+		progressVersion++;
 	}
 
 	void requireScoreForReportGeneration() {
@@ -157,6 +199,7 @@ public class ReportAnalysis extends BaseTimeEntity {
 		validateFinishTime(finishedAt);
 		this.finishedAt = finishedAt;
 		totalScore = null;
+		aiIssueGroups = null;
 		status = AnalysisStatus.CANCELLED;
 	}
 

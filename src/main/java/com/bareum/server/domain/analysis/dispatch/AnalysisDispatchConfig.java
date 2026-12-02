@@ -13,10 +13,12 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository;
+import com.bareum.server.domain.analysis.service.command.AnalysisStatusRecoveryService;
 
 import tools.jackson.databind.json.JsonMapper;
 
-/** AI 분석 전송 워커를 구성하는 설정 클래스 */
+/** AI 분석 전송 워커와 전용 스케줄러를 구성한다. */
+// TODO(#80) AI 연동이 완료되면 analysis.dispatch.enabled 설정과 활성화 조건을 제거한다.
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "analysis.dispatch.enabled", havingValue = "true")
 class AnalysisDispatchConfig {
@@ -36,12 +38,14 @@ class AnalysisDispatchConfig {
 	@Bean
 	AnalysisDispatchWorker analysisDispatchWorker(
 		AnalysisDispatchRepository jobs,
+		AnalysisStatusRecoveryService recovery,
 		Clock clock,
 		JsonMapper mapper,
 		@Qualifier("analysisDispatchHttpClient") HttpClient http,
 		@Value("${analysis.dispatch.base-url}") URI baseUrl,
 		@Value("${analysis.dispatch.token}") String token,
-		@Value("${analysis.dispatch.timeout:10s}") Duration timeout
+		@Value("${analysis.dispatch.timeout:10s}") Duration timeout,
+		@Value("${analysis.dispatch.progress-check-delay}") Duration progressCheckDelay
 	) {
 		boolean internalProxy = "http".equalsIgnoreCase(baseUrl.getScheme())
 				&& "nginx".equalsIgnoreCase(baseUrl.getHost()) && baseUrl.getPort() == 8081;
@@ -52,6 +56,7 @@ class AnalysisDispatchConfig {
 		}
 		var ai = new AnalysisAiClient(http, mapper, baseUrl, token, timeout, clock);
 		// 한 번 선점한 작업이 상태 조회 후 같은 입력을 다시 전송할 수 있다.
-		return new AnalysisDispatchWorker(jobs, ai, clock, timeout.multipliedBy(3).plusSeconds(5));
+		return new AnalysisDispatchWorker(jobs, ai, recovery, clock, timeout.multipliedBy(3).plusSeconds(5),
+				progressCheckDelay);
 	}
 }
