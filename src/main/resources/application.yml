@@ -75,6 +75,15 @@ auth:
       key-id: ${EMAIL_VERIFICATION_OUTBOX_KEY_ID:v1}
       enabled: ${EMAIL_VERIFICATION_OUTBOX_ENABLED:true}
 
+analysis:
+  ruleset-version: ${ANALYSIS_RULESET_VERSION:}
+  prompt-version: ${ANALYSIS_PROMPT_VERSION:}
+  dispatch:
+    enabled: ${ANALYSIS_DISPATCH_ENABLED:false}
+    base-url: ${ANALYSIS_AI_BASE_URL:}
+    token: ${BAREUM_AI_INTERNAL_API_TOKEN:}
+    timeout: ${ANALYSIS_DISPATCH_TIMEOUT:10s}
+
 report:
   intake:
     jobs:

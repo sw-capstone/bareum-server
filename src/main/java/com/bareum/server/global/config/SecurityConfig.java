@@ -76,6 +76,7 @@ public class SecurityConfig {
 										new com.bareum.server.global.security.HeaderOnlyCsrfTokenRequestHandler())
 								.ignoringRequestMatchers(
 										"/api/v1/reports",
+										"/api/v1/analyses",
 										"/api/v1/reports/*/source",
 										"/api/v1/auth/login/email",
 										"/api/v1/auth/signup",
