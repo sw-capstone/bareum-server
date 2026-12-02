@@ -348,6 +348,9 @@ class GoogleLoginHttpTests {
 		PasswordResetService passwordResetService() { return mock(PasswordResetService.class); }
 
 		@Bean
+		AccountPasswordService accountPasswordService() { return mock(AccountPasswordService.class); }
+
+		@Bean
 		LoginSessionService loginSessionService() {
 			return mock(LoginSessionService.class);
 		}

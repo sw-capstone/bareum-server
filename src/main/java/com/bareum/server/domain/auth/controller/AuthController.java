@@ -1,5 +1,6 @@
 package com.bareum.server.domain.auth.controller;
 
+import java.net.URI;
 import java.time.Clock;
 import java.util.Arrays;
 import java.util.List;
@@ -20,13 +21,18 @@ import org.springframework.web.bind.annotation.RestController;
 import com.bareum.server.domain.auth.dto.request.EmailLoginRequest;
 import com.bareum.server.domain.auth.dto.request.GoogleLoginRequest;
 import com.bareum.server.domain.auth.dto.request.GoogleSignupRequest;
+import com.bareum.server.domain.auth.dto.request.PasswordChangeCodeRequest;
+import com.bareum.server.domain.auth.dto.request.PasswordChangeRequest;
 import com.bareum.server.domain.auth.dto.request.PasswordResetRequest;
 import com.bareum.server.domain.auth.dto.response.CsrfTokenResponse;
 import com.bareum.server.domain.auth.dto.response.CurrentUserResponse;
 import com.bareum.server.domain.auth.dto.response.EmailLoginResponse;
+import com.bareum.server.domain.auth.dto.response.EmailVerificationConfirmResponse;
+import com.bareum.server.domain.auth.dto.response.EmailVerificationDeliveryResponse;
 import com.bareum.server.domain.auth.dto.response.GoogleLoginResponse;
 import com.bareum.server.domain.auth.exception.AuthErrorCode;
 import com.bareum.server.domain.auth.exception.AuthException;
+import com.bareum.server.domain.auth.service.AccountPasswordService;
 import com.bareum.server.domain.auth.service.CurrentUserService;
 import com.bareum.server.domain.auth.service.EmailLoginService;
 import com.bareum.server.domain.auth.service.GoogleLoginService;
@@ -54,6 +60,7 @@ public class AuthController implements AuthControllerDocs {
 	private final GoogleLoginService googleLoginService;
 	private final GoogleSignupService googleSignupService;
 	private final PasswordResetService passwordResetService;
+	private final AccountPasswordService accountPasswords;
 	private final Clock clock;
 
 	@PostMapping(value = "/login/email", consumes = "application/json")
@@ -81,6 +88,49 @@ public class AuthController implements AuthControllerDocs {
 				.header("Pragma", "no-cache")
 				.header(HttpHeaders.SET_COOKIE, cookies.expireRefreshCookie(), cookies.expireCsrfCookie())
 				.build();
+	}
+
+	@PostMapping("/password/email-verification")
+	public ResponseEntity<EmailVerificationDeliveryResponse>
+			sendPasswordCode(@AuthenticationPrincipal LoginPrincipal principal) {
+		return passwordDelivery(accountPasswords.send(principal.memberId()));
+	}
+
+	@PostMapping("/password/email-verification/resend")
+	public ResponseEntity<EmailVerificationDeliveryResponse>
+			resendPasswordCode(@AuthenticationPrincipal LoginPrincipal principal) {
+		return passwordDelivery(accountPasswords.resend(principal.memberId()));
+	}
+
+	@PostMapping(value = "/password/email-verification/code", consumes = "application/json")
+	public ResponseEntity<EmailVerificationConfirmResponse> confirmPasswordCode(
+		@AuthenticationPrincipal LoginPrincipal principal,
+		@Valid @RequestBody PasswordChangeCodeRequest request
+	) {
+		return ResponseEntity.ok()
+				.cacheControl(CacheControl.noStore())
+				.body(accountPasswords.confirm(principal.memberId(), request.code()));
+	}
+
+	@PatchMapping(value = "/password", consumes = "application/json")
+	public ResponseEntity<Void> changePassword(
+		@AuthenticationPrincipal LoginPrincipal principal,
+		@Valid @RequestBody PasswordChangeRequest request
+	) {
+		accountPasswords.change(principal.memberId(), request);
+		return ResponseEntity.noContent()
+				.cacheControl(CacheControl.noStore())
+				.header("Pragma", "no-cache")
+				.header(HttpHeaders.SET_COOKIE, cookies.expireRefreshCookie(), cookies.expireCsrfCookie())
+				.build();
+	}
+
+	private ResponseEntity<EmailVerificationDeliveryResponse>
+			passwordDelivery(EmailVerificationDeliveryResponse response) {
+		return ResponseEntity.accepted()
+				.location(URI.create("/api/v1/auth/email-verification/deliveries/" + response.requestId()))
+				.cacheControl(CacheControl.noStore())
+				.body(response);
 	}
 
 	@PostMapping("/token/renew")
