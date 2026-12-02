@@ -7,6 +7,7 @@ import java.util.List;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import com.bareum.server.domain.auth.exception.AuthErrorCode;
@@ -19,6 +20,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 public class BearerTokenFilter extends OncePerRequestFilter {
+	private final RequestAttributeSecurityContextRepository requestContexts =
+			new RequestAttributeSecurityContextRepository();
 	private final LoginSessionService sessions;
 	private final SecurityProblemWriter problems;
 
@@ -75,6 +78,8 @@ public class BearerTokenFilter extends OncePerRequestFilter {
 				UsernamePasswordAuthenticationToken.authenticated(
 						principal.get(), null, List.of(new SimpleGrantedAuthority("ROLE_MEMBER"))));
 		SecurityContextHolder.setContext(context);
+		// 비동기 응답의 재디스패치에서도 같은 요청의 인증 정보를 읽을 수 있게 한다.
+		requestContexts.saveContext(context, request, response);
 		chain.doFilter(request, response);
 	}
 }

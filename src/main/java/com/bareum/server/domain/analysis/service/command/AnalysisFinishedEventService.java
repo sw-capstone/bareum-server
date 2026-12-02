@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.util.EnumMap;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,6 +15,7 @@ import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.exception.AnalysisErrorCode;
 import com.bareum.server.domain.analysis.exception.AnalysisException;
 import com.bareum.server.domain.analysis.progress.AnalysisFinishedSnapshot;
+import com.bareum.server.domain.analysis.progress.AnalysisProgressChanged;
 import com.bareum.server.domain.analysis.repository.AnalysisDispatchUpdateRepository;
 import com.bareum.server.domain.analysis.repository.ReportAnalysisAreaResultRepository;
 import com.bareum.server.domain.analysis.repository.ReportAnalysisRepository;
@@ -24,6 +26,7 @@ import lombok.RequiredArgsConstructor;
 @Service
 @RequiredArgsConstructor
 public class AnalysisFinishedEventService {
+	private final ApplicationEventPublisher events;
 	private final ReportAnalysisRepository reportAnalysisRepository;
 	private final ReportAnalysisStepRepository reportAnalysisStepRepository;
 	private final ReportAnalysisAreaResultRepository reportAnalysisAreaResultRepository;
@@ -48,11 +51,11 @@ public class AnalysisFinishedEventService {
 		long analysisId = analysis.getId();
 		var steps = new EnumMap<AnalysisStepCode, ReportAnalysisStep>(AnalysisStepCode.class);
 		reportAnalysisStepRepository.findActiveSteps(analysisId).forEach(step -> steps.put(step.getStepCode(), step));
-		if (steps.isEmpty()) {
+		if (steps.isEmpty() && !analysis.isVisible()) {
 			throw new AnalysisException(AnalysisErrorCode.ANALYSIS_NOT_FOUND);
 		}
 		if (steps.size() != AnalysisStepCode.values().length) {
-			throw new IllegalStateException("분석 실행에 필요한 단계가 누락됐습니다.");
+			throw new AnalysisException(AnalysisErrorCode.ANALYSIS_STEPS_INCOMPLETE);
 		}
 		analysis.recordStepProgress(snapshot.firstObservedAt());
 		for (var progress : snapshot.steps()) {
@@ -81,6 +84,7 @@ public class AnalysisFinishedEventService {
 				analysis.cancel(finishedAt);
 			}
 		}
+		events.publishEvent(new AnalysisProgressChanged(analysis));
 	}
 
 	private void saveResult(ReportAnalysis analysis, AnalysisFinishedSnapshot snapshot) {

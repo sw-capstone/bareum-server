@@ -13,6 +13,7 @@ import com.bareum.server.domain.analysis.dispatch.AnalysisAiClient.Reply;
 import com.bareum.server.domain.analysis.dispatch.AnalysisAiClient.Retry;
 import com.bareum.server.domain.analysis.dispatch.AnalysisAiClient.Review;
 import com.bareum.server.domain.analysis.enums.AnalysisDispatchAction;
+import com.bareum.server.domain.analysis.exception.AnalysisErrorCode;
 import com.bareum.server.domain.analysis.exception.AnalysisException;
 import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository;
 import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository.Job;
@@ -89,7 +90,10 @@ class AnalysisDispatchWorker {
 				case Review review -> review(job, review.error());
 				case Retry retry -> retry(job, retry, now);
 			}
-		} catch (AnalysisException inconsistentStatus) {
+		} catch (AnalysisException failure) {
+			if (failure.getBaseErrorCode() == AnalysisErrorCode.ANALYSIS_STEPS_INCOMPLETE) {
+				throw failure;
+			}
 			review(job, "INCONSISTENT_AI_STATUS");
 		}
 	}

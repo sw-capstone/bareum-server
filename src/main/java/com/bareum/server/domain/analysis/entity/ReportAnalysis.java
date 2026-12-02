@@ -148,6 +148,11 @@ public class ReportAnalysis extends BaseTimeEntity {
 		aiIssueGroups = issueGroups == null ? null : issueGroups.deepCopy();
 	}
 
+	public boolean isVisible() {
+		var report = content.getReport();
+		return deletedAt == null && report.getDeletedAt() == null && report.getIntakeCancelledAt() == null;
+	}
+
 	public boolean isAwaitingAiResult() {
 		return aiFinishedAt == null && (status == AnalysisStatus.PENDING || status == AnalysisStatus.PROCESSING);
 	}
