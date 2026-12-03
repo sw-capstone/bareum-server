@@ -42,6 +42,21 @@ public interface ReportAnalysisRepository extends Repository<ReportAnalysis, Lon
 			""")
 	Optional<ReportAnalysis> findOwnedForUpdate(long memberId, long analysisId);
 
+	@Query("""
+			select a as analysis, upload.id as reportId, result.id as resultReportId
+			from ReportAnalysis a join a.content c join c.report upload
+			left join AnalysisResultReport result on result.reportAnalysis = a
+			where a.id = :analysisId and upload.member.id = :memberId and a.deletedAt is null
+			  and upload.deletedAt is null and upload.intakeCancelledAt is null
+			""")
+	Optional<OwnedResult> findOwnedResult(long memberId, long analysisId);
+
+	interface OwnedResult {
+		ReportAnalysis getAnalysis();
+		long getReportId();
+		Long getResultReportId();
+	}
+
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select a from ReportAnalysis a where a.id = :analysisId")
 	Optional<ReportAnalysis> findForProgressUpdate(long analysisId);

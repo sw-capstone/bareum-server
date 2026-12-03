@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.1",
   "info": {
-    "title": "분석 시작과 진행 상태 조회 API",
+    "title": "분석 시작, 진행 상태 및 결과 조회 API",
     "version": "1.0.0"
   },
   "servers": [
@@ -139,6 +139,219 @@
                     "null"
                   ]
                 }
+              }
+            }
+          }
+        }
+      },
+      "AnalysisResultResponse": {
+        "type": "object",
+        "required": [
+          "analysisId",
+          "reportId",
+          "status",
+          "failureCode",
+          "failureReason",
+          "totalScore",
+          "areaResults",
+          "severityCounts",
+          "validationCoverage",
+          "reportGeneration"
+        ],
+        "properties": {
+          "analysisId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "reportId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "status": {
+            "enum": [
+              "PENDING",
+              "PROCESSING",
+              "SUCCEEDED",
+              "PARTIAL_FAILED",
+              "REPORT_GENERATION_FAILED",
+              "FAILED",
+              "CANCELLED"
+            ]
+          },
+          "failureCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failureReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "totalScore": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "areaResults": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "required": [
+                "areaCode",
+                "status",
+                "deductionScore",
+                "failureCode",
+                "failureReason"
+              ],
+              "properties": {
+                "areaCode": {
+                  "enum": [
+                    "STRUCTURE",
+                    "REGULATION",
+                    "EXPRESSION",
+                    "CONSISTENCY"
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "PENDING",
+                    "PROCESSING",
+                    "SUCCEEDED",
+                    "FAILED",
+                    "CANCELLED",
+                    "SKIPPED"
+                  ]
+                },
+                "deductionScore": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "failureCode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "failureReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "구조, 규정, 표현, 정합성 순서. 실패 또는 미수행 영역은 기록된 상태와 사유를 제공하며 감점 미확정 값은 null."
+          },
+          "severityCounts": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "HIGH",
+              "MEDIUM",
+              "LOW",
+              "UNDETERMINED"
+            ],
+            "properties": {
+              "HIGH": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "MEDIUM": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "LOW": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "UNDETERMINED": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "description": "개별 이슈 기준. 빈 목록은 네 등급 모두 0이며 집계할 수 없는 기존 형식은 null."
+          },
+          "validationCoverage": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "totalChecks",
+              "evaluatedChecks",
+              "undeterminedChecks",
+              "coverageRate"
+            ],
+            "properties": {
+              "totalChecks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "evaluatedChecks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "undeterminedChecks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "coverageRate": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100,
+                "description": "판정 완료 건수 ÷ 전체 검사 건수 × 100. 소수점 둘째 자리까지 반올림하며 전체가 0이면 null."
+              }
+            },
+            "description": "전체 검사 대상 수를 알 수 없으면 null."
+          },
+          "reportGeneration": {
+            "type": "object",
+            "required": [
+              "status",
+              "resultReportId",
+              "href"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "PENDING",
+                  "PROCESSING",
+                  "SUCCEEDED",
+                  "FAILED",
+                  "CANCELLED",
+                  "SKIPPED"
+                ]
+              },
+              "resultReportId": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "href": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "결과 리포트가 생성되면 ANALYSIS-007 조회 경로를 반환한다."
               }
             }
           }
@@ -319,6 +532,87 @@
           },
           "404": {
             "description": "본인이 조회할 수 있는 분석이 없음",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "분석 단계 누락 (ANALYSIS-0023)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analyses/{analysisId}/result": {
+      "get": {
+        "operationId": "getAnalysisResult",
+        "summary": "ANALYSIS-003 분석 결과 집계 조회",
+        "description": "본인 분석에서 확보한 결과를 조회한다. 이슈가 없는 정상 결과, 검사 부분 실패, 결과가 남은 전체 실패, 리포트 생성 중과 리포트 생성 실패도 조회할 수 있다.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysisId",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "확보한 분석 결과 및 리포트 생성 상태",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisResultResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "분석 ID 형식 오류",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 실패",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "본인이 조회할 수 있는 분석이 없음 (ANALYSIS-0014)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "조회 가능한 결과 없음 (ANALYSIS-0025)",
             "content": {
               "application/problem+json": {
                 "schema": {
