@@ -19,6 +19,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -370,12 +371,13 @@ class AnalysisResultIntegrationTests {
 		assertEquals(2, cards().required("issueGroups").size());
 	}
 
-	@Test
-	void rejectsASecondCardForTheSameSentenceAndAllowsCorrectedRedelivery() throws Exception {
+	@ParameterizedTest
+	@CsvSource({"SENTENCE,6", "PARAGRAPH,4", "SECTION,3"})
+	void rejectsASecondCardForTheSameTargetAndAllowsCorrectedRedelivery(String scope, int target) throws Exception {
 		useExampleBody("pdf");
 		var groups = json.createArrayNode();
-		groups.add(card("SENTENCE", 6, "근거 확인", "UNDETERMINED", "REGULATION"));
-		groups.add(card("SENTENCE", 6, "표현 확인", "HIGH", "EXPRESSION"));
+		groups.add(card(scope, target, "근거 확인", "UNDETERMINED", "REGULATION"));
+		groups.add(card(scope, target, "표현 확인", "HIGH", "EXPRESSION"));
 		var eventId = UUID.randomUUID();
 		var failure = assertThrows(AnalysisException.class, () -> finished.receive(id, eventId,
 				snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.SUCCEEDED)));
@@ -387,7 +389,7 @@ class AnalysisResultIntegrationTests {
 		((ArrayNode)corrected.at("/0/issues")).addObject().put("severity", "HIGH").put("areaCode", "EXPRESSION");
 		finished.receive(id, eventId, snapshotWithCards(corrected, AnalysisFinishedSnapshot.Status.SUCCEEDED));
 		assertEquals(json.readTree("[\"HIGH\",\"UNDETERMINED\"]"), cards().at("/issueGroups/0/severities"));
-		// 이미 저장된 결과에 같은 문장 카드가 둘이면 목록을 구성하지 않는다.
+		// 이미 저장된 결과에 같은 위치의 카드가 둘이면 목록을 구성하지 않는다.
 		storeResult("SUCCEEDED", groups.toString());
 		var stored = get(cardsPath(), token);
 		assertEquals(409, stored.statusCode());

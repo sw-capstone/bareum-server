@@ -46,8 +46,8 @@ final class SnapshotCards {
 		Supplier<? extends RuntimeException> invalid
 	) {
 		List<Draft> cards = new ArrayList<>();
-		// AI는 같은 문장의 이슈를 카드 하나에 모아 보낸다. 같은 문장 카드가 다시 오면 계약 위반이다.
-		Set<UUID> sentences = new HashSet<>();
+		// 카드는 위치 하나에 한 장이다. 문서 전체 카드를 빼고 같은 대상의 카드가 다시 오면 계약 위반이다.
+		Set<UUID> targets = new HashSet<>();
 		DocumentTargets positions = null;
 		for (int i = 0; i < groups.size(); i++) {
 			var group = groups.get(i);
@@ -72,7 +72,7 @@ final class SnapshotCards {
 				if (target == null || target.scope() != scope || !targetId.toString().equalsIgnoreCase(id.asString())) {
 					throw invalid.get();
 				}
-				if (scope == IssueScope.SENTENCE && !sentences.add(targetId)) {
+				if (!targets.add(targetId)) {
 					throw invalid.get();
 				}
 			}
