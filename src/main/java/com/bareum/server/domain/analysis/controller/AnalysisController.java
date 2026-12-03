@@ -13,8 +13,6 @@ import com.bareum.server.domain.analysis.dto.response.AnalysisStatusResponse;
 import com.bareum.server.domain.analysis.service.command.AnalysisStartService;
 import com.bareum.server.domain.analysis.service.query.AnalysisResultService;
 import com.bareum.server.domain.analysis.service.query.AnalysisStatusService;
-import com.bareum.server.domain.issue.dto.IssueGroupListResponse;
-import com.bareum.server.domain.issue.service.IssueGroupService;
 import com.bareum.server.global.security.LoginPrincipal;
 
 import lombok.RequiredArgsConstructor;
@@ -25,12 +23,6 @@ public class AnalysisController implements AnalysisControllerDocs {
 	private final AnalysisStartService starts;
 	private final AnalysisStatusService statuses;
 	private final AnalysisResultService results;
-	private final IssueGroupService issueGroupService;
-
-	@Override
-	public IssueGroupListResponse issueGroups(long analysisId, LoginPrincipal principal) {
-		return issueGroupService.get(principal.memberId(), analysisId);
-	}
 
 	@Override
 	public AnalysisResultResponse result(long analysisId, LoginPrincipal principal) {

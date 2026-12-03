@@ -2,7 +2,6 @@ package com.bareum.server.domain.analysis.service.query;
 
 import java.math.BigDecimal;
 import java.util.EnumMap;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,7 +16,6 @@ import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse.Cov
 import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse.ReportGeneration;
 import com.bareum.server.domain.analysis.entity.ReportAnalysisStep;
 import com.bareum.server.domain.analysis.enums.AnalysisAreaCode;
-import com.bareum.server.domain.analysis.enums.AnalysisStatus;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
 import com.bareum.server.domain.analysis.exception.AnalysisErrorCode;
@@ -47,7 +45,7 @@ public class AnalysisResultService {
 				.orElseThrow(() -> new AnalysisException(AnalysisErrorCode.ANALYSIS_NOT_FOUND));
 		var analysis = owned.getAnalysis();
 		var status = analysis.getStatus();
-		if (status == AnalysisStatus.PENDING || status == AnalysisStatus.CANCELLED) {
+		if (!analysis.hasQueryableResult()) {
 			throw new AnalysisException(AnalysisErrorCode.ANALYSIS_RESULT_UNAVAILABLE);
 		}
 		var deductions = new EnumMap<AnalysisAreaCode, BigDecimal>(AnalysisAreaCode.class);
@@ -75,21 +73,8 @@ public class AnalysisResultService {
 				resultReportId == null ? null : "/api/v1/analyses/" + analysisId + "/report");
 		return new AnalysisResultResponse(analysisId, owned.getReportId(), status, analysis.getFailureCode(),
 				analysis.getFailureReason(), analysis.getTotalScore(), summaries,
-				countSeverities(analysis.getAiIssueGroups(), completedAreas(status, byStep)),
+				countSeverities(analysis.getAiIssueGroups(), CompletedAreas.of(status, byStep.values())),
 				CoverageSummary.from(analysis.getValidationCoverage()), report);
-	}
-
-	// 이슈 카드 목록과 같은 기준이다. 부분 실패나 실패면 성공한 검사 영역의 이슈만 센다.
-	private static Set<AnalysisAreaCode> completedAreas(
-		AnalysisStatus status,
-		Map<AnalysisStepCode, ReportAnalysisStep> byStep
-	) {
-		var completed = EnumSet.allOf(AnalysisAreaCode.class);
-		if (status == AnalysisStatus.PARTIAL_FAILED || status == AnalysisStatus.FAILED) {
-			completed.removeIf(area -> byStep.get(AnalysisStepCode.valueOf(area.name()))
-					.getStatus() != AnalysisStepStatus.SUCCEEDED);
-		}
-		return completed;
 	}
 
 	// 카드 안의 개별 이슈를 센다. 목록이 비면 등급별 0건, 하나라도 심각도를 판별할 수 없으면 집계 전체를 null로 반환한다.

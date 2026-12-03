@@ -158,6 +158,11 @@ public class ReportAnalysis extends BaseTimeEntity {
 		return deletedAt == null && report.getDeletedAt() == null && report.getIntakeCancelledAt() == null;
 	}
 
+	// 대기 중이거나 취소된 분석은 결과 집계와 이슈 카드를 조회할 수 없다.
+	public boolean hasQueryableResult() {
+		return status != AnalysisStatus.PENDING && status != AnalysisStatus.CANCELLED;
+	}
+
 	public boolean isAwaitingAiResult() {
 		return aiFinishedAt == null && (status == AnalysisStatus.PENDING || status == AnalysisStatus.PROCESSING);
 	}

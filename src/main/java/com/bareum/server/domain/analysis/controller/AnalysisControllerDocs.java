@@ -18,7 +18,6 @@ import com.bareum.server.domain.analysis.dto.request.AnalysisStartRequest;
 import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse;
 import com.bareum.server.domain.analysis.dto.response.AnalysisStartResponse;
 import com.bareum.server.domain.analysis.dto.response.AnalysisStatusResponse;
-import com.bareum.server.domain.issue.dto.IssueGroupListResponse;
 import com.bareum.server.global.security.LoginPrincipal;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -128,34 +127,6 @@ public interface AnalysisControllerDocs {
 		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
 			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
 	AnalysisResultResponse result(
-		@Positive @PathVariable long analysisId,
-		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
-	);
-
-	@Operation(operationId = "listAnalysisIssueGroups",
-		summary = "이슈 카드 목록 조회",
-		description = "ISSUE-007. 본인 분석의 이슈 카드 목록과 표시 PDF의 위치를 문서 순서로 조회합니다.")
-	@GetMapping(value = "/{analysisId}/issue-groups", produces = MediaType.APPLICATION_JSON_VALUE)
-	@ApiResponse(responseCode = "200",
-		description = "이슈 카드 목록",
-		content = @Content(schema = @Schema(implementation = IssueGroupListResponse.class)))
-	@ApiResponse(responseCode = "400",
-		description = "분석 ID 형식 오류",
-		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
-			schema = @Schema(ref = "#/components/schemas/BadRequestProblemDetail")))
-	@ApiResponse(responseCode = "401",
-		description = "인증 실패",
-		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
-			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
-	@ApiResponse(responseCode = "404",
-		description = "본인이 조회할 수 있는 분석이 없음",
-		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
-			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
-	@ApiResponse(responseCode = "409",
-		description = "조회 가능한 결과 없음 또는 카드 형식 미지원",
-		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
-			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
-	IssueGroupListResponse issueGroups(
 		@Positive @PathVariable long analysisId,
 		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
 	);
