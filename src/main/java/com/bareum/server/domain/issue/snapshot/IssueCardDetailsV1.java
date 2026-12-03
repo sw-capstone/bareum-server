@@ -2,7 +2,6 @@ package com.bareum.server.domain.issue.snapshot;
 
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.util.ArrayList;
 import java.util.List;
 
 import com.bareum.server.domain.analysis.enums.AnalysisAreaCode;
@@ -42,27 +41,14 @@ public record IssueCardDetailsV1(
 	) {
 	}
 
-	public static IssueCardDetailsV1 read(IssueScope scope, Iterable<JsonNode> fragments) {
-		var findings = new ArrayList<Finding>();
-		Suggestion suggestion = null;
-		for (var fragment : fragments) {
-			var issues = fragment.path("issues");
-			if (!issues.isArray() || issues.isEmpty() || !fragment.has("suggestion")) {
-				throw invalid();
-			}
-			for (var input : issues) {
-				findings.add(readFinding(input));
-			}
-			var proposed = fragment.get("suggestion");
-			if (!proposed.isNull()) {
-				var next = readSuggestion(scope, proposed);
-				if (suggestion != null && !suggestion.equals(next)) {
-					throw invalid();
-				}
-				suggestion = next;
-			}
+	public static IssueCardDetailsV1 read(IssueScope scope, JsonNode card) {
+		var issues = card.path("issues");
+		if (!issues.isArray() || issues.isEmpty() || !card.has("suggestion")) {
+			throw invalid();
 		}
-		return new IssueCardDetailsV1(List.copyOf(findings), suggestion);
+		var findings = issues.values().stream().map(IssueCardDetailsV1::readFinding).toList();
+		var proposed = card.get("suggestion");
+		return new IssueCardDetailsV1(findings, proposed.isNull() ? null : readSuggestion(scope, proposed));
 	}
 
 	private static Finding readFinding(JsonNode input) {

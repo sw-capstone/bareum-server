@@ -2,10 +2,8 @@ package com.bareum.server.domain.issue.service;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
-import java.util.HashMap;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -24,10 +22,10 @@ import tools.jackson.databind.JsonNode;
 final class SnapshotCards {
 	record Draft(
 		int index,
-		List<JsonNode> fragments,
+		JsonNode source,
 		IssueScope scope,
 		DocumentTargets.Target target,
-		Set<String> summaries,
+		String summary,
 		EnumSet<IssueSeverity> severities,
 		EnumSet<AnalysisAreaCode> areas
 	) {
@@ -36,7 +34,7 @@ final class SnapshotCards {
 		}
 
 		Card response(long id) {
-			return new Card(id, String.join(" ", summaries), scope, severities.iterator().next(), severities, areas,
+			return new Card(id, summary, scope, severities.iterator().next(), severities, areas,
 					target == null ? null : target.location(), target == null ? List.of() : target.highlights());
 		}
 	}
@@ -48,7 +46,8 @@ final class SnapshotCards {
 		Supplier<? extends RuntimeException> invalid
 	) {
 		List<Draft> cards = new ArrayList<>();
-		Map<UUID, Draft> sentences = new HashMap<>();
+		// AI는 같은 문장의 이슈를 카드 하나에 모아 보낸다. 같은 문장 카드가 다시 오면 계약 위반이다.
+		Set<UUID> sentences = new HashSet<>();
 		DocumentTargets positions = null;
 		for (int i = 0; i < groups.size(); i++) {
 			var group = groups.get(i);
@@ -73,19 +72,18 @@ final class SnapshotCards {
 				if (target == null || target.scope() != scope || !targetId.toString().equalsIgnoreCase(id.asString())) {
 					throw invalid.get();
 				}
-			}
-			var card = scope == IssueScope.SENTENCE ? sentences.get(target.location().targetId()) : null;
-			if (card == null) {
-				card = new Draft(i, new ArrayList<>(), scope, target, new LinkedHashSet<>(),
-						EnumSet.noneOf(IssueSeverity.class),
-						EnumSet.noneOf(AnalysisAreaCode.class));
-				cards.add(card);
-				if (scope == IssueScope.SENTENCE) {
-					sentences.put(target.location().targetId(), card);
+				if (scope == IssueScope.SENTENCE && !sentences.add(targetId)) {
+					throw invalid.get();
 				}
 			}
-			card.fragments().add(group);
+			var summary = group.path("summary");
+			if (!summary.isString() || summary.asString().isBlank()) {
+				throw invalid.get();
+			}
+			var card = new Draft(i, group, scope, target, summary.asString(), EnumSet.noneOf(IssueSeverity.class),
+					EnumSet.noneOf(AnalysisAreaCode.class));
 			addIssues(card, group, completed, invalid);
+			cards.add(card);
 		}
 		return cards;
 	}
@@ -97,8 +95,7 @@ final class SnapshotCards {
 		Supplier<? extends RuntimeException> invalid
 	) {
 		var issues = group.path("issues");
-		var summary = group.path("summary");
-		if (!issues.isArray() || issues.isEmpty() || !summary.isString() || summary.asString().isBlank()) {
+		if (!issues.isArray() || issues.isEmpty()) {
 			throw invalid.get();
 		}
 		for (var issue : issues) {
@@ -107,7 +104,6 @@ final class SnapshotCards {
 			if (completed.contains(area)) {
 				card.areas().add(area);
 				card.severities().add(severity);
-				card.summaries().add(summary.asString());
 			}
 		}
 	}

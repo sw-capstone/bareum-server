@@ -10,6 +10,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -277,11 +278,12 @@ class AnalysisResultIntegrationTests {
 		useExampleBody("pdf");
 		var groups = json.createArrayNode();
 		groups.add(card("SENTENCE", 10, "표 확인", "LOW", "EXPRESSION"));
-		groups.add(card("SENTENCE", 6, "근거 확인", "UNDETERMINED", "REGULATION"));
+		var sentence = card("SENTENCE", 6, "근거 확인", "UNDETERMINED", "REGULATION");
+		((ArrayNode)sentence.get("issues")).addObject().put("severity", "HIGH").put("areaCode", "EXPRESSION");
+		groups.add(sentence);
 		groups.add(card("DOCUMENT", 0, "문서 구조", "MEDIUM", "STRUCTURE"));
 		groups.add(card("SECTION", 3, "제목 확인", "LOW", "STRUCTURE"));
 		groups.add(card("SENTENCE", 5, "첫 문장", "MEDIUM", "REGULATION"));
-		groups.add(card("SENTENCE", 6, "표현 확인", "HIGH", "EXPRESSION"));
 		groups.add(card("DOCUMENT", 0, "문서 일관성", "LOW", "CONSISTENCY"));
 		groups.add(card("PARAGRAPH", 4, "문단 확인", "LOW", "EXPRESSION"));
 
@@ -294,7 +296,7 @@ class AnalysisResultIntegrationTests {
 		var response = cards();
 		assertEquals(id, response.required("analysisId").asLong());
 		var rows = response.required("issueGroups");
-		assertEquals(List.of("문서 구조", "문서 일관성", "제목 확인", "문단 확인", "첫 문장", "근거 확인 표현 확인", "표 확인"),
+		assertEquals(List.of("문서 구조", "문서 일관성", "제목 확인", "문단 확인", "첫 문장", "근거 확인", "표 확인"),
 				rows.values().stream().map(row -> row.required("summary").asString()).toList());
 		assertEquals(7L, rows.values().stream().map(row -> row.required("groupId").asLong()).distinct().count());
 		assertTrue(rows.at("/0/sourceLocation").isNull());
@@ -332,9 +334,10 @@ class AnalysisResultIntegrationTests {
 	void onlyCompletedAreasContributeToCardsAndTextKeepsCodePointLocations(String status) throws Exception {
 		useExampleBody("direct-input");
 		var groups = json.createArrayNode();
-		groups.add(card("SENTENCE", 32, "실패 영역", "HIGH", "REGULATION"));
+		var mixed = card("SENTENCE", 32, "구조 확인", "HIGH", "REGULATION");
+		((ArrayNode)mixed.get("issues")).addObject().put("severity", "LOW").put("areaCode", "STRUCTURE");
+		groups.add(mixed);
 		groups.add(card("DOCUMENT", 0, "누락된 영역", "MEDIUM", "EXPRESSION"));
-		groups.add(card("SENTENCE", 32, "구조 확인", "LOW", "STRUCTURE"));
 		groups.add(card("SENTENCE", 30, "앞 문장", "LOW", "STRUCTURE"));
 		finished.receive(id, UUID.randomUUID(),
 				startedButFailed(snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.valueOf(status))));
@@ -365,6 +368,30 @@ class AnalysisResultIntegrationTests {
 		groups.set(1, card("SENTENCE", 6, "확인", "HIGH", "EXPRESSION"));
 		finished.receive(id, eventId, snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.SUCCEEDED));
 		assertEquals(2, cards().required("issueGroups").size());
+	}
+
+	@Test
+	void rejectsASecondCardForTheSameSentenceAndAllowsCorrectedRedelivery() throws Exception {
+		useExampleBody("pdf");
+		var groups = json.createArrayNode();
+		groups.add(card("SENTENCE", 6, "근거 확인", "UNDETERMINED", "REGULATION"));
+		groups.add(card("SENTENCE", 6, "표현 확인", "HIGH", "EXPRESSION"));
+		var eventId = UUID.randomUUID();
+		var failure = assertThrows(AnalysisException.class, () -> finished.receive(id, eventId,
+				snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.SUCCEEDED)));
+		assertEquals(AnalysisErrorCode.INVALID_FINISHED_SNAPSHOT, failure.getBaseErrorCode());
+		assertEquals(0,
+				jdbc.queryForObject("select count(*) from issue_group where report_analysis_id=?", Integer.class, id));
+		var corrected = groups.deepCopy();
+		corrected.remove(1);
+		((ArrayNode)corrected.at("/0/issues")).addObject().put("severity", "HIGH").put("areaCode", "EXPRESSION");
+		finished.receive(id, eventId, snapshotWithCards(corrected, AnalysisFinishedSnapshot.Status.SUCCEEDED));
+		assertEquals(json.readTree("[\"HIGH\",\"UNDETERMINED\"]"), cards().at("/issueGroups/0/severities"));
+		// 이미 저장된 결과에 같은 문장 카드가 둘이면 목록을 구성하지 않는다.
+		storeResult("SUCCEEDED", groups.toString());
+		var stored = get(cardsPath(), token);
+		assertEquals(409, stored.statusCode());
+		assertEquals("ISSUE-0010", json.readTree(stored.body()).required("code").asString());
 	}
 
 	@Test
@@ -404,14 +431,8 @@ class AnalysisResultIntegrationTests {
 	@ValueSource(booleans = {true, false})
 	void persistsContractDetailsOnceFromRecoveryOrCallback(boolean recoveryFirst) throws Exception {
 		useExampleBody("pdf");
+		// 두 번째 카드는 한 문장의 두 이슈를 담는다. 재전송과 복구가 겹쳐도 카드와 이슈는 한 번만 저장한다.
 		var groups = detailedCards();
-		// 같은 문장의 두 이슈가 나뉘어 도착해도 고정 카드 ID와 수정안은 하나다.
-		var mixed = (ObjectNode)groups.get(1);
-		var part = mixed.deepCopy();
-		((ArrayNode)part.get("issues")).remove(0);
-		((ArrayNode)mixed.get("issues")).remove(1);
-		mixed.putNull("suggestion");
-		groups.add(part);
 		var snapshot = snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.SUCCEEDED);
 		var event = UUID.randomUUID();
 		dispatch.enqueue(id);
@@ -438,11 +459,19 @@ class AnalysisResultIntegrationTests {
 						where g.report_analysis_id=? order by g.source_index, i.id
 						""",
 				id);
+		var expectedIssues = new ArrayList<JsonNode>();
+		var expectedGroups = new ArrayList<Long>();
+		for (int g = 0; g < groups.size(); g++) {
+			for (var issue : groups.get(g).required("issues")) {
+				expectedIssues.add(issue);
+				expectedGroups.add(cards.get(g).required("groupId").asLong());
+			}
+		}
 		assertEquals(3, issues.size());
-		for (int i = 0; i < groups.size(); i++) {
-			var expected = groups.get(i).at("/issues/0");
+		for (int i = 0; i < expectedIssues.size(); i++) {
+			var expected = expectedIssues.get(i);
 			var stored = issues.get(i);
-			assertEquals(cards.get(i == 0 ? 0 : 1).required("groupId").asLong(), stored.get("issue_group_id"));
+			assertEquals(expectedGroups.get(i), stored.get("issue_group_id"));
 			assertEquals(expected.required("areaCode").asString(), stored.get("area_code"));
 			assertEquals(expected.required("severity").asString(), stored.get("severity"));
 			assertEquals(expected.required("title").asString(), stored.get("title"));
@@ -462,7 +491,7 @@ class AnalysisResultIntegrationTests {
 				""", id);
 		assertEquals(2, suggestions.size());
 		for (int i = 0; i < suggestions.size(); i++) {
-			var expected = groups.get(i == 0 ? 0 : 2).required("suggestion");
+			var expected = groups.get(i).required("suggestion");
 			var stored = suggestions.get(i);
 			assertEquals(cards.get(i).required("groupId").asLong(), stored.get("issue_group_id"));
 			assertEquals(expected.required("generationType").asString(), stored.get("generation_type"));
@@ -515,7 +544,7 @@ class AnalysisResultIntegrationTests {
 
 	@ParameterizedTest
 	@ValueSource(strings = {"missingGuidance", "missingLink", "relativeLink", "emptyReason", "badEvidenceType",
-		"twoReplacements", "unknownGeneration", "nonSentenceSuggestion", "mixedFormats", "conflictingSuggestions"})
+		"twoReplacements", "unknownGeneration", "nonSentenceSuggestion", "mixedFormats", "duplicateSentence"})
 	void invalidDetailRollsBackAndTheSameEventCanBeCorrected(String error) throws Exception {
 		useExampleBody("pdf");
 		var valid = detailedCards();
@@ -533,7 +562,7 @@ class AnalysisResultIntegrationTests {
 			case "unknownGeneration" -> ((ObjectNode)mixed.get("suggestion")).put("generationType", "UNKNOWN");
 			case "nonSentenceSuggestion" -> mixed.put("scope", "DOCUMENT").putNull("targetId");
 			case "mixedFormats" -> mixed.remove("suggestion");
-			case "conflictingSuggestions" -> mixed.put("targetId", targetId(5));
+			case "duplicateSentence" -> mixed.put("targetId", targetId(5));
 			default -> throw new AssertionError(error);
 		}
 		var event = UUID.randomUUID();
@@ -554,12 +583,6 @@ class AnalysisResultIntegrationTests {
 	void detailUsesListIdAndFrozenTextWithPerIssueEvidenceAndOneSuggestion() throws Exception {
 		useExampleBody("pdf");
 		var groups = detailedCards();
-		var mixed = (ObjectNode)groups.get(1);
-		var separate = mixed.deepCopy();
-		((ArrayNode)separate.get("issues")).remove(0);
-		((ArrayNode)mixed.get("issues")).remove(1);
-		mixed.putNull("suggestion");
-		groups.add(separate);
 		finished.receive(id, UUID.randomUUID(), snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.SUCCEEDED));
 		var rows = cards().required("issueGroups");
 		assertEquals(2, rows.size());
@@ -572,14 +595,14 @@ class AnalysisResultIntegrationTests {
 			assertEquals(row.required("sourceLocation"), detail.required("sourceLocation"));
 			assertEquals(row.required("pdfHighlights"), detail.required("pdfHighlights"));
 			assertEquals(index == 0 ? "교육을 실시했다." : "만족도 조사를 진행했다.", detail.required("originalText").asString());
-			assertEquals(groups.get(index == 0 ? 0 : 2).required("suggestion"), detail.required("suggestion"));
+			assertEquals(groups.get(index).required("suggestion"), detail.required("suggestion"));
 			var findings = detail.required("issues");
 			assertEquals(index + 1, findings.size());
 			for (int i = 0; i < findings.size(); i++) {
 				var finding = ((ObjectNode)findings.get(i)).deepCopy();
 				assertTrue(finding.required("issueId").asLong() > 0);
 				finding.remove("issueId");
-				assertEquals(groups.get(index + i).at("/issues/0"), finding);
+				assertEquals(groups.get(index).at("/issues/" + i), finding);
 			}
 			assertEquals(detail, detail(row));
 		}

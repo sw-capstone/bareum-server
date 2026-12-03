@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import org.springframework.stereotype.Component;
 
@@ -39,7 +38,7 @@ class IssueDetailReader {
 			throw new IssueException(IssueErrorCode.ISSUE_DETAIL_UNAVAILABLE);
 		}
 		var source = raw.get(index);
-		boolean allAreasVisible = allAreasVisible(group.getScope(), raw, source, completed);
+		boolean allAreasVisible = allAreasVisible(source, completed);
 		if (!source.has("suggestion")) {
 			throw new IssueException(IssueErrorCode.ISSUE_DETAIL_UNAVAILABLE);
 		}
@@ -61,19 +60,14 @@ class IssueDetailReader {
 				target == null ? List.of() : target.highlights(), findings, suggestion);
 	}
 
-	// 부분 실패 시 미수행 영역의 이슈는 DB 행이 없을 수도 있어, 카드에 포함된 전체 영역은 AI 원본에서 읽는다.
-	private boolean allAreasVisible(IssueScope scope, JsonNode raw, JsonNode source, Set<AnalysisAreaCode> completed) {
+	// 부분 실패 시 숨긴 영역의 이슈는 DB 행이 없을 수도 있어, 카드에 포함된 전체 영역은 AI 원본에서 읽는다.
+	private boolean allAreasVisible(JsonNode source, Set<AnalysisAreaCode> completed) {
 		if (completed.size() == AnalysisAreaCode.values().length) {
 			return true;
 		}
-		var targetId = source.path("targetId").asString("");
-		var fragments = scope == IssueScope.SENTENCE
-				? raw.values()
-						.stream()
-						.filter(card -> source.path("scope").equals(card.path("scope"))
-								&& targetId.equalsIgnoreCase(card.path("targetId").asString("")))
-				: Stream.of(source);
-		var cardAreas = fragments.flatMap(card -> card.path("issues").values().stream())
+		var cardAreas = source.path("issues")
+				.values()
+				.stream()
 				.map(issue -> issue.path("areaCode").asString(""))
 				.collect(Collectors.toSet());
 		var visibleAreas = completed.stream().map(Enum::name).collect(Collectors.toSet());

@@ -47,7 +47,7 @@ class IssueCardRegistration implements IssueCardRegistrar {
 			String targetId = card.target() == null ? null : card.target().location().targetId().toString();
 			var group = groups.save(IssueGroup.fromSnapshot(analysis, card.scope(), targetId, card.index()));
 			if (detailed) {
-				var details = IssueCardDetailsV1.read(group.getScope(), card.fragments());
+				var details = IssueCardDetailsV1.read(group.getScope(), card.source());
 				detailWriter.save(group, details, areaForIssue);
 			}
 		}
