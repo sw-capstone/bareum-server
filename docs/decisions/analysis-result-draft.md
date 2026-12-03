@@ -13,7 +13,7 @@ AI는 종료 콜백의 `snapshot.result`에 분석 결과를 담아 보낸다. �
 
 ## AI가 보내는 종료 결과
 
-아래는 `ANALYSIS_FINISHED` 콜백에서 **`snapshot.result`만 발췌한 정상 완료 예시**다. 전체 종료 상태와 종료 시각, 단계별 상태는 기존처럼 `snapshot.status`, `snapshot.finishedAt`, `snapshot.steps`에 담는다. 기존 결과 필드는 `totalScore`, `areaResults`, `issueGroups`이며, 이 초안에서 `validationCoverage`를 추가한다. [기존 AI 종료 스냅샷 계약](../../packages/contracts/analysis-dispatch/1.0.0/openapi.json)
+아래는 `ANALYSIS_FINISHED` 콜백에서 **`snapshot.result`만 발췌한 정상 완료 예시**다. `issueGroups`는 심각도 집계를 설명하기 위한 기존 형식이다. 새 AI 연동에는 아래 ISSUE-001 절의 상세 카드 형식을 사용한다. 전체 종료 상태와 종료 시각, 단계별 상태는 `snapshot.status`, `snapshot.finishedAt`, `snapshot.steps`에 담는다. [AI 종료 스냅샷 계약](../../packages/contracts/analysis-dispatch/1.0.0/openapi.json)
 
 ```json
 {
@@ -104,3 +104,14 @@ RMA 파일럿의 `doc_82c755cafcb47780_b0009`에서는 한 문장 안의 두 구
 3. **백엔드**는 받은 `targetId`가 해당 분석에 사용한 본문의 문장 ID인지 검증한다. 같은 문장을 가리키는 이슈를 한 카드로 묶고, 문장이 속한 블록 또는 셀의 `sourceRefs`로 PDF 표시 위치를 연결한다.
 
 **연동 확인 예시** — 요청 본문의 두 번째 문장 “만족도 조사를 진행했다.” 안에서 이슈가 발견되면 `targetId`는 `10000000-0000-4000-8000-000000000006`이어야 한다. 이 문장의 서로 다른 두 구절에서 이슈가 발견돼도 두 이슈는 같은 문장 카드에 담긴다. [문장 ID와 범위가 포함된 요청 본문 예시](../../packages/contracts/report-content/1.0.0/examples/pdf.example.json)
+
+## ISSUE-001 이슈 상세 결과 계약
+
+**2026-12-03 계약 확정.** AI는 종료 콜백의 `snapshot.result.issueGroups[]`와 상태 복구 응답의 `result.issueGroups[]`에 같은 상세 카드를 보낸다. 백엔드의 카드 목록 조회는 구현됐고, 개별 이슈와 근거, 수정안의 상세 저장 및 `GET /api/v1/issue-groups/{groupId}` 구현은 후속 작업이다. [ISSUE-001 API 명세](https://app.notion.com/p/3da04af60ca88005ae19fef90bc45ed4)
+
+- **문장과 카드.** AI는 같은 `unit.id`에서 발견한 이슈를 카드 하나의 `issues[]`에 모은다. 백엔드는 분석 당시 본문에서 원문과 PDF 위치를 찾는다. 상세 조회에는 ISSUE-007 목록에서 반환한 `groupId`를 사용한다.
+- **판정과 근거.** 각 이슈는 `areaCode`, `severity`, 짧은 설명 `title`, 판정 사유 `reason`을 갖는다. `evidences[]`에는 해당 판정에 사용한 근거 유형, 출처, 인용 위치, 인용문, 원문 링크를 담는다. 확인된 근거가 없으면 `[]`, 근거는 있지만 공개 링크가 없으면 해당 근거의 `sourceUrl`을 `null`로 보낸다.
+- **판단보류.** `UNDETERMINED` 이슈의 `reason`에는 AI가 판정할 수 없었던 이유를, `reviewGuidance`에는 사용자가 확인할 자료나 기준을 적는다. 예를 들어 지침의 목표치를 찾지 못했다면 어느 연도의 지침에서 어떤 기준을 확인해야 하는지 안내한다. 별도 확인사항이 없는 일반 이슈는 `reviewGuidance: null`로 보낸다.
+- **수정안.** 문장 카드의 `suggestion`은 모든 이슈를 고려한 제안 하나다. `generationType`은 규칙 기반이면 `RULE`, 모델이 작성했으면 `LLM`이다. `changes`에는 항목 하나를 담고 `replacement`에 **수정 후 문장 전체**를 적는다. 문장 외 범위이거나 제안할 수정안이 없으면 `suggestion: null`을 명시한다. 상세 조회 시 원문은 그대로 표시한다.
+
+AI팀은 내부 OpenAPI의 `components.schemas.IssueDetailGroupInput`으로 새 카드를 검증할 수 있다. 같은 스키마의 `examples[0]`은 띄어쓰기 이슈와 규칙 기반 수정안을, `examples[1]`은 한 문장 안의 수치 오류(`HIGH`)와 지침 확인 필요(`UNDETERMINED`)를 보여 준다. 기존 ISSUE-007 카드처럼 `suggestion` 키 자체가 없는 결과는 목록용 형식으로 계속 수신한다. [AI 종료 결과 스키마와 예시 두 개](../../packages/contracts/analysis-dispatch/1.0.0/openapi.json)
