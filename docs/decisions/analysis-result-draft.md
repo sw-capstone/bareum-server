@@ -107,7 +107,7 @@ RMA 파일럿의 `doc_82c755cafcb47780_b0009`에서는 한 문장 안의 두 구
 
 ## ISSUE-001 이슈 상세 결과 계약
 
-**2026-12-03 계약 확정.** AI는 종료 콜백의 `snapshot.result.issueGroups[]`와 상태 복구 응답의 `result.issueGroups[]`에 같은 상세 카드를 보낸다. 백엔드의 카드 목록 조회는 구현됐고, 개별 이슈와 근거, 수정안의 상세 저장 및 `GET /api/v1/issue-groups/{groupId}` 구현은 후속 작업이다. [ISSUE-001 API 명세](https://app.notion.com/p/3da04af60ca88005ae19fef90bc45ed4)
+**2026-12-03 계약 확정.** AI는 종료 콜백의 `snapshot.result.issueGroups[]`와 상태 복구 응답의 `result.issueGroups[]`에 같은 상세 카드를 보낸다. 백엔드는 개별 이슈와 근거, 수정안을 저장한다. 프론트는 카드 목록에서 받은 ID로 `GET /api/v1/issue-groups/{groupId}`를 호출한다. [공개 응답 계약](../../packages/contracts/analysis/1.0.0/openapi.json) [ISSUE-001 API 명세](https://app.notion.com/p/3da04af60ca88005ae19fef90bc45ed4)
 
 - **문장과 카드.** AI는 같은 `unit.id`에서 발견한 이슈를 카드 하나의 `issues[]`에 모은다. 백엔드는 분석 당시 본문에서 원문과 PDF 위치를 찾는다. 상세 조회에는 ISSUE-007 목록에서 반환한 `groupId`를 사용한다.
 - **판정과 근거.** 각 이슈는 `areaCode`, `severity`, 짧은 설명 `title`, 판정 사유 `reason`을 갖는다. `evidences[]`에는 해당 판정에 사용한 근거 유형, 출처, 인용 위치, 인용문, 원문 링크를 담는다. 확인된 근거가 없으면 `[]`, 근거는 있지만 공개 링크가 없으면 해당 근거의 `sourceUrl`을 `null`로 보낸다.

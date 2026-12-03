@@ -20,6 +20,7 @@ import com.bareum.server.domain.analysis.exception.AnalysisErrorCode;
 import com.bareum.server.domain.analysis.exception.AnalysisException;
 import com.bareum.server.domain.analysis.repository.ReportAnalysisRepository;
 import com.bareum.server.domain.analysis.repository.ReportAnalysisStepRepository;
+import com.bareum.server.domain.issue.dto.IssueGroupDetailResponse;
 import com.bareum.server.domain.issue.dto.IssueGroupListResponse;
 import com.bareum.server.domain.issue.entity.IssueGroup;
 import com.bareum.server.domain.issue.exception.IssueErrorCode;
@@ -35,6 +36,7 @@ import tools.jackson.databind.JsonNode;
 public class IssueGroupService {
 	private final IssueGroupRepository groups;
 	private final IssueDetailWriter detailWriter;
+	private final IssueDetailReader detailReader;
 	private final ReportAnalysisRepository analyses;
 	private final ReportAnalysisStepRepository steps;
 
@@ -71,23 +73,11 @@ public class IssueGroupService {
 		var analysis = analyses.findOwnedResult(memberId, analysisId)
 				.orElseThrow(() -> new AnalysisException(AnalysisErrorCode.ANALYSIS_NOT_FOUND))
 				.getAnalysis();
-		var raw = analysis.getAiIssueGroups();
-		if (analysis.getStatus() == AnalysisStatus.PENDING || analysis.getStatus() == AnalysisStatus.CANCELLED
-				|| raw == null) {
-			throw new AnalysisException(AnalysisErrorCode.ANALYSIS_RESULT_UNAVAILABLE);
-		}
+		var raw = availableSnapshot(analysis);
 		if (raw.isEmpty()) {
 			return new IssueGroupListResponse(analysisId, List.of());
 		}
-		var completed = EnumSet.allOf(AnalysisAreaCode.class);
-		if (analysis.getStatus() == AnalysisStatus.PARTIAL_FAILED || analysis.getStatus() == AnalysisStatus.FAILED) {
-			var succeeded = EnumSet.noneOf(AnalysisStepCode.class);
-			steps.findActiveSteps(analysisId)
-					.stream()
-					.filter(step -> step.getStatus() == AnalysisStepStatus.SUCCEEDED)
-					.forEach(step -> succeeded.add(step.getStepCode()));
-			completed.removeIf(area -> !succeeded.contains(AnalysisStepCode.valueOf(area.name())));
-		}
+		var completed = completedAreas(analysis);
 		var cards = SnapshotCards.read(raw, () -> analysis.getContent().getContent(), completed,
 				() -> new IssueException(IssueErrorCode.ISSUE_CARDS_UNAVAILABLE));
 		var ids = new HashMap<Integer, Long>();
@@ -105,5 +95,35 @@ public class IssueGroupService {
 					return card.response(id);
 				})
 				.toList());
+	}
+
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+	public IssueGroupDetailResponse getDetail(long memberId, long groupId) {
+		var group = groups.findOwnedGroup(memberId, groupId)
+				.orElseThrow(() -> new IssueException(IssueErrorCode.ISSUE_GROUP_NOT_FOUND));
+		var analysis = group.getReportAnalysis();
+		return detailReader.read(group, availableSnapshot(analysis), completedAreas(analysis));
+	}
+
+	private JsonNode availableSnapshot(ReportAnalysis analysis) {
+		var raw = analysis.getAiIssueGroups();
+		if (analysis.getStatus() == AnalysisStatus.PENDING || analysis.getStatus() == AnalysisStatus.CANCELLED
+				|| raw == null) {
+			throw new AnalysisException(AnalysisErrorCode.ANALYSIS_RESULT_UNAVAILABLE);
+		}
+		return raw;
+	}
+
+	private EnumSet<AnalysisAreaCode> completedAreas(ReportAnalysis analysis) {
+		var completed = EnumSet.allOf(AnalysisAreaCode.class);
+		if (analysis.getStatus() == AnalysisStatus.PARTIAL_FAILED || analysis.getStatus() == AnalysisStatus.FAILED) {
+			var succeeded = EnumSet.noneOf(AnalysisStepCode.class);
+			steps.findActiveSteps(analysis.getId())
+					.stream()
+					.filter(step -> step.getStatus() == AnalysisStepStatus.SUCCEEDED)
+					.forEach(step -> succeeded.add(step.getStepCode()));
+			completed.removeIf(area -> !succeeded.contains(AnalysisStepCode.valueOf(area.name())));
+		}
+		return completed;
 	}
 }

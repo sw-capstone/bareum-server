@@ -512,6 +512,155 @@ class AnalysisResultIntegrationTests {
 		assertEquals(2, cards().required("issueGroups").size());
 	}
 
+	@Test
+	void detailUsesListIdAndFrozenTextWithPerIssueEvidenceAndOneSuggestion() throws Exception {
+		useExampleBody("pdf");
+		var groups = detailedCards();
+		var mixed = (ObjectNode)groups.get(1);
+		var separate = mixed.deepCopy();
+		((ArrayNode)separate.get("issues")).remove(0);
+		((ArrayNode)mixed.get("issues")).remove(1);
+		mixed.putNull("suggestion");
+		groups.add(separate);
+		finished.receive(id, UUID.randomUUID(), snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.SUCCEEDED));
+		var rows = cards().required("issueGroups");
+		assertEquals(2, rows.size());
+		for (int index = 0; index < rows.size(); index++) {
+			var row = rows.get(index);
+			var detail = detail(row);
+			assertEquals(row.required("groupId"), detail.required("groupId"));
+			assertEquals(id, detail.required("analysisId").asLong());
+			assertEquals(row.required("scope"), detail.required("scope"));
+			assertEquals(row.required("sourceLocation"), detail.required("sourceLocation"));
+			assertEquals(row.required("pdfHighlights"), detail.required("pdfHighlights"));
+			assertEquals(index == 0 ? "교육을 실시했다." : "만족도 조사를 진행했다.", detail.required("originalText").asString());
+			assertEquals(groups.get(index == 0 ? 0 : 2).required("suggestion"), detail.required("suggestion"));
+			var findings = detail.required("issues");
+			assertEquals(index + 1, findings.size());
+			for (int i = 0; i < findings.size(); i++) {
+				var finding = ((ObjectNode)findings.get(i)).deepCopy();
+				assertTrue(finding.required("issueId").asLong() > 0);
+				finding.remove("issueId");
+				assertEquals(groups.get(index + i).at("/issues/0"), finding);
+			}
+			assertEquals(detail, detail(row));
+		}
+		jdbc.update("update report_analysis set status='REPORT_GENERATION_FAILED' where id=?", id);
+		assertEquals(2, detail(rows.get(1)).required("issues").size());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"PARTIAL_FAILED", "FAILED"})
+	void detailHidesIncompleteFindingsAndTheirSharedSuggestion(String status) throws Exception {
+		useExampleBody("pdf");
+		var groups = detailedCards();
+		((ObjectNode)groups.at("/1/issues/0")).put("areaCode", "STRUCTURE");
+		var completeCard = ((ObjectNode)groups.get(0)).deepCopy();
+		completeCard.put("targetId", targetId(10));
+		((ObjectNode)completeCard.at("/issues/0")).put("areaCode", "STRUCTURE");
+		groups.add(completeCard);
+		var snapshot = snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.valueOf(status));
+		var steps = snapshot.steps()
+				.stream()
+				.map(step -> step.stepCode() == AnalysisStepCode.REGULATION
+						? new StepProgress(step.stepCode(), AnalysisStepStatus.FAILED,
+								snapshot.finishedAt().minusSeconds(1),
+								snapshot.finishedAt(), "LOOKUP_FAILED", "규정 조회 실패")
+						: step)
+				.toList();
+		finished.receive(id, UUID.randomUUID(),
+				new AnalysisFinishedSnapshot(id, snapshot.status(), snapshot.finishedAt(),
+						snapshot.failureCode(), snapshot.failureReason(), steps, snapshot.result()));
+		var rows = cards().required("issueGroups");
+		assertEquals(2, rows.size());
+		var mixed = detail(rows.get(0));
+		assertEquals(1, mixed.required("issues").size());
+		assertEquals("STRUCTURE", mixed.at("/issues/0/areaCode").asString());
+		assertTrue(mixed.required("suggestion").isNull());
+		var complete = detail(rows.get(1));
+		assertEquals(completeCard.required("suggestion"), complete.required("suggestion"));
+		assertEquals("사업명", complete.required("originalText").asString());
+		assertEquals(targetId(9), complete.at("/sourceLocation/cellId").asString());
+		assertEquals("cell", complete.at("/pdfHighlights/0/precision").asString());
+		long hidden = jdbc.queryForObject("select id from issue_group where report_analysis_id=? and source_index=0",
+				Long.class, id);
+		assertEquals(404, get(detailPath(hidden), token).statusCode());
+	}
+
+	@Test
+	void detailHandlesDocumentSectionParagraphAndUnicodeTextWithoutPdf() throws Exception {
+		useExampleBody("direct-input");
+		var groups = json.createArrayNode();
+		var template = (ObjectNode)detailedCards().get(0);
+		for (var scope : List.of("DOCUMENT", "SECTION", "PARAGRAPH", "SENTENCE")) {
+			var card = template.deepCopy();
+			card.put("scope", scope);
+			card.put("targetId", switch (scope) {
+				case "SECTION" -> targetId(27);
+				case "PARAGRAPH" -> targetId(28);
+				case "SENTENCE" -> targetId(32);
+				default -> (String)null;
+			});
+			card.putNull("suggestion");
+			groups.add(card);
+		}
+		finished.receive(id, UUID.randomUUID(), snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.SUCCEEDED));
+		var rows = cards().required("issueGroups");
+		var texts = Arrays.asList(null, "추진 계획", "교육 완료.  조사 예정.", "가😀나");
+		assertEquals(texts.size(), rows.size());
+		for (int i = 0; i < rows.size(); i++) {
+			var card = detail(rows.get(i));
+			assertEquals(texts.get(i), card.required("originalText").asString(null));
+			assertEquals(rows.get(i).required("sourceLocation"), card.required("sourceLocation"));
+			assertTrue(card.required("pdfHighlights").isEmpty());
+			assertTrue(card.required("suggestion").isNull());
+		}
+		assertEquals(3, detail(rows.get(3)).at("/sourceLocation/end").asInt());
+
+		jdbc.update("update report_content set content='{}' where id=?", content);
+		var missing = get(detailPath(rows.get(3).required("groupId").asLong()), token);
+		assertEquals(409, missing.statusCode(), missing.body());
+		assertEquals("ISSUE-0013", json.readTree(missing.body()).required("code").asString());
+		assertTrue(detail(rows.get(0)).required("originalText").isNull());
+	}
+
+	@Test
+	void detailRestrictsAccessAndDistinguishesUnavailableLegacyData() throws Exception {
+		useExampleBody("pdf");
+		var groups = json.createArrayNode().add(card("SENTENCE", 5, "확인", "LOW", "EXPRESSION"));
+		finished.receive(id, UUID.randomUUID(), snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.SUCCEEDED));
+		var path = detailPath(cards().at("/issueGroups/0/groupId").asLong());
+		var legacy = get(path, token);
+		assertEquals(409, legacy.statusCode());
+		assertEquals("ISSUE-0012", json.readTree(legacy.body()).required("code").asString());
+		assertEquals(401, get(path, null).statusCode());
+		assertEquals(400, get(detailPath(0), token).statusCode());
+		assertEquals(404, get(detailPath(Long.MAX_VALUE), token).statusCode());
+		var other = createMember();
+		try {
+			assertEquals(404, get(path, tokenFor(other)).statusCode());
+		} finally {
+			deleteMember(other.getId());
+		}
+		jdbc.update("update report_analysis set status='SUCCEEDED',finished_at=now(),deleted_at=now() where id=?", id);
+		assertEquals(404, get(path, token).statusCode());
+		jdbc.update("update report_analysis set deleted_at=null where id=?", id);
+		jdbc.update("update report set intake_cancelled_at=now() where id=?", report);
+		assertEquals(404, get(path, token).statusCode());
+		jdbc.update("update report set intake_cancelled_at=null,deleted_at=now() where id=?", report);
+		assertEquals(404, get(path, token).statusCode());
+	}
+
+	private static String detailPath(long groupId) {
+		return "/api/v1/issue-groups/" + groupId;
+	}
+
+	private JsonNode detail(JsonNode row) throws Exception {
+		var response = get(detailPath(row.required("groupId").asLong()), token);
+		assertEquals(200, response.statusCode(), response.body());
+		return json.readTree(response.body());
+	}
+
 	private JsonNode cards() throws Exception {
 		var response = get(cardsPath(), token);
 		assertEquals(200, response.statusCode(), response.body());
@@ -555,12 +704,14 @@ class AnalysisResultIntegrationTests {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = {"result", "issue-groups"})
-	void servedOperationMatchesPublishedContract(String operation) throws Exception {
+	@ValueSource(
+		strings = {"/analyses/{analysisId}/result", "/analyses/{analysisId}/issue-groups", "/issue-groups/{groupId}"})
+	void servedOperationMatchesPublishedContract(String path) throws Exception {
+		var pointer = path.replace("/", "~1") + "/get";
 		var contract = json.readTree(Files.readString(Path.of("packages/contracts/analysis/1.0.0/openapi.json")))
-				.at("/paths/~1analyses~1{analysisId}~1" + operation + "/get");
+				.at("/paths/" + pointer);
 		var docs = get("/v3/api-docs", null);
-		var served = json.readTree(docs.body()).at("/paths/~1api~1v1~1analyses~1{analysisId}~1" + operation + "/get");
+		var served = json.readTree(docs.body()).at("/paths/~1api~1v1" + pointer);
 		assertEquals(contract.required("operationId"), served.required("operationId"));
 		assertEquals(contract.required("responses").propertyNames(), served.required("responses").propertyNames());
 		assertEquals(contract.at("/responses/200/content/application~1json/schema/$ref"),

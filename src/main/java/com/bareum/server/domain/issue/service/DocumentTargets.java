@@ -22,6 +22,7 @@ final class DocumentTargets {
 	record Target(
 		IssueScope scope,
 		int order,
+		String originalText,
 		SourceLocation location,
 		List<PdfHighlight> highlights
 	) {
@@ -35,7 +36,7 @@ final class DocumentTargets {
 		for (var block : body.blocks()) {
 			var boxes = highlights(block.sourceRefs(), coordinates);
 			if (block instanceof TextBlock text) {
-				put(IssueScope.PARAGRAPH, block.id(), block.id(), null, null, null, boxes);
+				put(IssueScope.PARAGRAPH, block.id(), block.id(), null, null, null, text.text(), boxes);
 				addUnits(text.units(), block.id(), null, boxes);
 			} else if (block instanceof TableBlock table) {
 				for (Cell cell : table.cells()
@@ -52,7 +53,8 @@ final class DocumentTargets {
 			if (heading != null) {
 				var location = new SourceLocation(section.id(), section.headingBlockId(), null, null, null);
 				targets.put(section.id(),
-						new Target(IssueScope.SECTION, heading.order(), location, heading.highlights()));
+						new Target(IssueScope.SECTION, heading.order(), heading.originalText(), location,
+								heading.highlights()));
 			}
 		}
 	}
@@ -63,7 +65,7 @@ final class DocumentTargets {
 
 	private void addUnits(List<Unit> units, UUID block, UUID cell, List<PdfHighlight> boxes) {
 		for (Unit unit : units) {
-			put(IssueScope.SENTENCE, unit.id(), block, cell, unit.start(), unit.end(), boxes);
+			put(IssueScope.SENTENCE, unit.id(), block, cell, unit.start(), unit.end(), unit.text(), boxes);
 		}
 	}
 
@@ -74,9 +76,11 @@ final class DocumentTargets {
 		UUID cell,
 		Integer start,
 		Integer end,
+		String originalText,
 		List<PdfHighlight> boxes
 	) {
-		targets.put(id, new Target(scope, targets.size(), new SourceLocation(id, block, cell, start, end), boxes));
+		targets.put(id, new Target(scope, targets.size(), originalText, new SourceLocation(id, block, cell, start, end),
+				boxes));
 	}
 
 	private static List<PdfHighlight> highlights(List<SourceRef> refs, Map<Integer, String> coordinates) {
