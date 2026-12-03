@@ -26,12 +26,8 @@ class IssueDetailWriter {
 		Function<AnalysisAreaCode, ReportAnalysisAreaResult> areaForIssue
 	) {
 		for (var finding : details.issues()) {
-			var area = areaForIssue.apply(finding.areaCode());
-			if (area == null) {
-				continue;
-			}
-			var issue = Issue.create(area, group, finding.severity(), finding.title(), finding.reason(),
-					finding.reviewGuidance());
+			var issue = Issue.create(areaForIssue.apply(finding.areaCode()), group, finding.severity(),
+					finding.title(), finding.reason(), finding.reviewGuidance());
 			entities.persist(issue);
 			for (var evidence : finding.evidences()) {
 				entities.persist(IssueEvidence.create(issue, evidence.type(), evidence.title(), evidence.locator(),

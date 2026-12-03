@@ -2,7 +2,6 @@ package com.bareum.server.domain.analysis.service.command;
 
 import java.time.Clock;
 import java.util.EnumMap;
-import java.util.EnumSet;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -117,18 +116,9 @@ public class AnalysisFinishedEventService {
 					detail == null || detail.isNull() ? null : detail);
 			areas.put(area.areaCode(), reportAnalysisAreaResultRepository.save(row));
 		}
-		var started = EnumSet.noneOf(AnalysisStepCode.class);
-		snapshot.steps()
-				.stream()
-				.filter(step -> step.startedAt() != null)
-				.forEach(step -> started.add(step.stepCode()));
-		return code -> {
-			if (!started.contains(AnalysisStepCode.valueOf(code.name()))) {
-				return null;
-			}
-			// 부분 결과에 이슈만 남은 검사 영역은 감점과 상세 결과를 비운 채 연결한다.
-			return areas.computeIfAbsent(code, missing -> reportAnalysisAreaResultRepository.save(
-					ReportAnalysisAreaResult.create(analysis, null, missing, null)));
-		};
+		// 시작하지 않은 영역의 이슈는 validateFor에서 거절했다.
+		// 부분 결과에 이슈만 남은 검사 영역은 감점과 상세 결과를 비운 채 연결한다.
+		return code -> areas.computeIfAbsent(code, missing -> reportAnalysisAreaResultRepository.save(
+				ReportAnalysisAreaResult.create(analysis, null, missing, null)));
 	}
 }

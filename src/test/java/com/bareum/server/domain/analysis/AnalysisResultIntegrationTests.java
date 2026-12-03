@@ -337,7 +337,7 @@ class AnalysisResultIntegrationTests {
 		groups.add(card("SENTENCE", 32, "구조 확인", "LOW", "STRUCTURE"));
 		groups.add(card("SENTENCE", 30, "앞 문장", "LOW", "STRUCTURE"));
 		finished.receive(id, UUID.randomUUID(),
-				snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.valueOf(status)));
+				startedButFailed(snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.valueOf(status))));
 		var rows = cards().required("issueGroups");
 		assertEquals(2, rows.size());
 		assertEquals(targetId(30), rows.at("/0/sourceLocation/targetId").asString());
@@ -477,7 +477,8 @@ class AnalysisResultIntegrationTests {
 		var first = (ObjectNode)groups.get(0);
 		first.putNull("suggestion");
 		((ObjectNode)first.at("/issues/0")).put("areaCode", "STRUCTURE");
-		((ObjectNode)groups.get(1)).putNull("suggestion");
+		// 두 번째 카드는 시작하지 않은 검사 영역의 이슈라 부분 결과에 담을 수 없다.
+		((ArrayNode)groups).remove(1);
 		var partial = snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.PARTIAL_FAILED);
 		finished.receive(id, UUID.randomUUID(), new AnalysisFinishedSnapshot(id, partial.status(), partial.finishedAt(),
 				partial.failureCode(), partial.failureReason(), partial.steps(),
@@ -494,6 +495,22 @@ class AnalysisResultIntegrationTests {
 				"select count(*) from issue_suggestion s join issue_group g on g.id=s.issue_group_id where g.report_analysis_id=?",
 				Integer.class, id));
 		assertEquals(1, cards().required("issueGroups").size());
+	}
+
+	@Test
+	void rejectsIssuesFromAreasThatNeverStarted() throws Exception {
+		useExampleBody("pdf");
+		var groups = detailedCards();
+		((ObjectNode)groups.get(0)).putNull("suggestion");
+		((ObjectNode)groups.at("/0/issues/0")).put("areaCode", "REGULATION");
+		var event = UUID.randomUUID();
+		var failure = assertThrows(AnalysisException.class, () -> finished.receive(id, event,
+				snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.PARTIAL_FAILED)));
+		assertEquals(AnalysisErrorCode.INVALID_FINISHED_SNAPSHOT, failure.getBaseErrorCode());
+		assertEquals(0,
+				jdbc.queryForObject("select count(*) from issue_group where report_analysis_id=?", Integer.class, id));
+		assertNull(jdbc.queryForObject("select ai_finished_at from report_analysis where id=?",
+				java.sql.Timestamp.class, id));
 	}
 
 	@ParameterizedTest
@@ -580,18 +597,8 @@ class AnalysisResultIntegrationTests {
 		completeCard.put("targetId", targetId(10));
 		((ObjectNode)completeCard.at("/issues/0")).put("areaCode", "STRUCTURE");
 		groups.add(completeCard);
-		var snapshot = snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.valueOf(status));
-		var steps = snapshot.steps()
-				.stream()
-				.map(step -> step.stepCode() == AnalysisStepCode.REGULATION
-						? new StepProgress(step.stepCode(), AnalysisStepStatus.FAILED,
-								snapshot.finishedAt().minusSeconds(1),
-								snapshot.finishedAt(), "LOOKUP_FAILED", "규정 조회 실패")
-						: step)
-				.toList();
 		finished.receive(id, UUID.randomUUID(),
-				new AnalysisFinishedSnapshot(id, snapshot.status(), snapshot.finishedAt(),
-						snapshot.failureCode(), snapshot.failureReason(), steps, snapshot.result()));
+				startedButFailed(snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.valueOf(status))));
 		var rows = cards().required("issueGroups");
 		assertEquals(2, rows.size());
 		var mixed = detail(rows.get(0));
@@ -704,6 +711,20 @@ class AnalysisResultIntegrationTests {
 		card.put("summary", summary);
 		card.putArray("issues").addObject().put("severity", severity).put("areaCode", area);
 		return card;
+	}
+
+	// 시작하지 않은 영역의 이슈는 거절되므로, 건너뛴 검사 영역을 시작 후 실패한 상태로 바꾼다.
+	private static AnalysisFinishedSnapshot startedButFailed(AnalysisFinishedSnapshot snapshot) {
+		var end = snapshot.finishedAt();
+		var steps = snapshot.steps()
+				.stream()
+				.map(step -> step.status() == AnalysisStepStatus.SKIPPED
+						? new StepProgress(step.stepCode(), AnalysisStepStatus.FAILED, end.minusSeconds(1), end,
+								"LOOKUP_FAILED", "규정 조회 실패")
+						: step)
+				.toList();
+		return new AnalysisFinishedSnapshot(snapshot.analysisId(), snapshot.status(), end, snapshot.failureCode(),
+				snapshot.failureReason(), steps, snapshot.result());
 	}
 
 	private AnalysisFinishedSnapshot snapshotWithCards(JsonNode groups, AnalysisFinishedSnapshot.Status status) {
