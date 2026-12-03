@@ -14,7 +14,7 @@ import com.bareum.server.domain.issue.enums.SuggestionGenerationType;
 
 import tools.jackson.databind.JsonNode;
 
-public record IssueCardDetailsV1(
+public record IssueCardDetails(
 	List<Finding> issues,
 	Suggestion suggestion
 ) {
@@ -41,14 +41,14 @@ public record IssueCardDetailsV1(
 	) {
 	}
 
-	public static IssueCardDetailsV1 read(IssueScope scope, JsonNode card) {
+	public static IssueCardDetails read(IssueScope scope, JsonNode card) {
 		var issues = card.path("issues");
 		if (!issues.isArray() || issues.isEmpty() || !card.has("suggestion")) {
 			throw invalid();
 		}
-		var findings = issues.values().stream().map(IssueCardDetailsV1::readFinding).toList();
+		var findings = issues.values().stream().map(IssueCardDetails::readFinding).toList();
 		var proposed = card.get("suggestion");
-		return new IssueCardDetailsV1(findings, proposed.isNull() ? null : readSuggestion(scope, proposed));
+		return new IssueCardDetails(findings, proposed.isNull() ? null : readSuggestion(scope, proposed));
 	}
 
 	private static Finding readFinding(JsonNode input) {
@@ -61,7 +61,7 @@ public record IssueCardDetailsV1(
 			throw invalid();
 		}
 		return new Finding(area, severity, bounded(text(input.path("title"))), text(input.path("reason")),
-				reviewGuidance, evidences.values().stream().map(IssueCardDetailsV1::readEvidence).toList());
+				reviewGuidance, evidences.values().stream().map(IssueCardDetails::readEvidence).toList());
 	}
 
 	private static Evidence readEvidence(JsonNode input) {

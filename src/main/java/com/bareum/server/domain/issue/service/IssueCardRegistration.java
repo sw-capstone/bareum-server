@@ -13,7 +13,7 @@ import com.bareum.server.domain.analysis.exception.AnalysisException;
 import com.bareum.server.domain.analysis.service.command.IssueCardRegistrar;
 import com.bareum.server.domain.issue.entity.IssueGroup;
 import com.bareum.server.domain.issue.repository.IssueGroupRepository;
-import com.bareum.server.domain.issue.snapshot.IssueCardDetailsV1;
+import com.bareum.server.domain.issue.snapshot.IssueCardDetails;
 
 import lombok.RequiredArgsConstructor;
 import tools.jackson.databind.JsonNode;
@@ -47,7 +47,7 @@ class IssueCardRegistration implements IssueCardRegistrar {
 			String targetId = card.target() == null ? null : card.target().location().targetId().toString();
 			var group = groups.save(IssueGroup.fromSnapshot(analysis, card.scope(), targetId, card.index()));
 			if (detailed) {
-				var details = IssueCardDetailsV1.read(group.getScope(), card.source());
+				var details = IssueCardDetails.read(group.getScope(), card.source());
 				detailWriter.save(group, details, areaForIssue);
 			}
 		}

@@ -10,7 +10,7 @@ import com.bareum.server.domain.issue.entity.Issue;
 import com.bareum.server.domain.issue.entity.IssueEvidence;
 import com.bareum.server.domain.issue.entity.IssueGroup;
 import com.bareum.server.domain.issue.entity.IssueSuggestion;
-import com.bareum.server.domain.issue.snapshot.IssueCardDetailsV1;
+import com.bareum.server.domain.issue.snapshot.IssueCardDetails;
 
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
@@ -22,7 +22,7 @@ class IssueDetailWriter {
 
 	void save(
 		IssueGroup group,
-		IssueCardDetailsV1 details,
+		IssueCardDetails details,
 		Function<AnalysisAreaCode, ReportAnalysisAreaResult> areaForIssue
 	) {
 		for (var finding : details.issues()) {
