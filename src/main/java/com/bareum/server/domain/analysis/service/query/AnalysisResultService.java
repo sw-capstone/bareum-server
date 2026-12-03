@@ -2,8 +2,10 @@ package com.bareum.server.domain.analysis.service.query;
 
 import java.math.BigDecimal;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -73,15 +75,30 @@ public class AnalysisResultService {
 				resultReportId == null ? null : "/api/v1/analyses/" + analysisId + "/report");
 		return new AnalysisResultResponse(analysisId, owned.getReportId(), status, analysis.getFailureCode(),
 				analysis.getFailureReason(), analysis.getTotalScore(), summaries,
-				countSeverities(analysis.getAiIssueGroups()),
+				countSeverities(analysis.getAiIssueGroups(), completedAreas(status, byStep)),
 				CoverageSummary.from(analysis.getValidationCoverage()), report);
 	}
 
+	// 이슈 카드 목록과 같은 기준이다. 부분 실패나 실패면 성공한 검사 영역의 이슈만 센다.
+	private static Set<AnalysisAreaCode> completedAreas(
+		AnalysisStatus status,
+		Map<AnalysisStepCode, ReportAnalysisStep> byStep
+	) {
+		var completed = EnumSet.allOf(AnalysisAreaCode.class);
+		if (status == AnalysisStatus.PARTIAL_FAILED || status == AnalysisStatus.FAILED) {
+			completed.removeIf(area -> byStep.get(AnalysisStepCode.valueOf(area.name()))
+					.getStatus() != AnalysisStepStatus.SUCCEEDED);
+		}
+		return completed;
+	}
+
 	// 카드 안의 개별 이슈를 센다. 목록이 비면 등급별 0건, 하나라도 심각도를 판별할 수 없으면 집계 전체를 null로 반환한다.
-	private static Map<IssueSeverity, Integer> countSeverities(JsonNode groups) {
+	// 일부 영역만 완료됐는데 이슈의 검사 영역을 알 수 없으면 걸러낼 수 없으므로 null로 반환한다.
+	private static Map<IssueSeverity, Integer> countSeverities(JsonNode groups, Set<AnalysisAreaCode> completed) {
 		if (groups == null || !groups.isArray()) {
 			return null;
 		}
+		boolean allCompleted = completed.size() == AnalysisAreaCode.values().length;
 		var counts = new EnumMap<IssueSeverity, Integer>(IssueSeverity.class);
 		for (var severity : IssueSeverity.values()) {
 			counts.put(severity, 0);
@@ -93,8 +110,12 @@ public class AnalysisResultService {
 			}
 			for (var issue : issues) {
 				try {
-					counts.merge(IssueSeverity.valueOf(issue.path("severity").asString("")), 1, Integer::sum);
-				} catch (IllegalArgumentException unknownSeverity) {
+					var severity = IssueSeverity.valueOf(issue.path("severity").asString(""));
+					if (allCompleted
+							|| completed.contains(AnalysisAreaCode.valueOf(issue.path("areaCode").asString("")))) {
+						counts.merge(severity, 1, Integer::sum);
+					}
+				} catch (IllegalArgumentException unknownValue) {
 					return null;
 				}
 			}

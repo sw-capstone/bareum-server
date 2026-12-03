@@ -193,6 +193,27 @@ class AnalysisResultIntegrationTests {
 	}
 
 	@ParameterizedTest
+	@ValueSource(strings = {"PARTIAL_FAILED", "FAILED"})
+	void severityCountsOnlyIncludeCompletedAreasLikeTheCardList(String status) throws Exception {
+		storeResult(status, """
+				[{"issues":[{"areaCode":"STRUCTURE","severity":"LOW"},{"areaCode":"REGULATION","severity":"HIGH"}]},
+				 {"issues":[{"areaCode":"REGULATION","severity":"MEDIUM"}]}]
+				""");
+		jdbc.update("update report_analysis set failure_code='CHECK_FAILED', failure_reason='검사 중단' where id=?", id);
+		jdbc.update("update report_analysis_step set status='SKIPPED' where report_analysis_id=?", id);
+		jdbc.update(
+				"update report_analysis_step set status='FAILED' where report_analysis_id=? and step_code='REGULATION'",
+				id);
+		jdbc.update(
+				"update report_analysis_step set status='SUCCEEDED' where report_analysis_id=? and step_code='STRUCTURE'",
+				id);
+		assertEquals(json.readTree("{\"HIGH\":0,\"MEDIUM\":0,\"LOW\":1,\"UNDETERMINED\":0}"),
+				result().required("severityCounts"));
+		storeResult(status, "[{\"issues\":[{\"severity\":\"HIGH\"}]}]");
+		assertTrue(result().required("severityCounts").isNull());
+	}
+
+	@ParameterizedTest
 	@ValueSource(
 		strings = {"[{\"futureField\":1}]", "[{\"issues\":[{\"severity\":\"HIGH\"},{\"severity\":\"OTHER\"}]}]"})
 	void reportFailureKeepsScoreAndDistinguishesLegacyCountsAndZeroCoverage(String groups) throws Exception {
