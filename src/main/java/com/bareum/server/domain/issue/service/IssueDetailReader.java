@@ -31,7 +31,7 @@ import tools.jackson.databind.JsonNode;
 class IssueDetailReader {
 	private final IssueGroupRepository groups;
 	private final ReportContentRepository contents;
-	private final BodyJson bodyJson = new BodyJson();
+	private final BodyJson bodyJson;
 
 	IssueGroupDetailResponse read(IssueGroup group, JsonNode raw, Set<AnalysisAreaCode> completed) {
 		var index = group.getSourceIndex();
