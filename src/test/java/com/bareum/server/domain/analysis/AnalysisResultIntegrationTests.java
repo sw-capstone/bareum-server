@@ -28,6 +28,7 @@ import com.bareum.server.domain.analysis.entity.ValidationCoverage;
 import com.bareum.server.domain.analysis.enums.AnalysisAreaCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
+import com.bareum.server.domain.analysis.exception.AnalysisErrorCode;
 import com.bareum.server.domain.analysis.exception.AnalysisException;
 import com.bareum.server.domain.analysis.generation.AnalysisReportGenerationJob;
 import com.bareum.server.domain.analysis.progress.AnalysisFinishedSnapshot;
@@ -42,6 +43,8 @@ import com.bareum.server.domain.member.repository.MemberRepository;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class AnalysisResultIntegrationTests {
@@ -92,6 +95,15 @@ class AnalysisResultIntegrationTests {
 	@AfterEach
 	void cleanUp() {
 		http.close();
+		jdbc.update("""
+				delete from issue_evidence e using issue i, issue_group g
+				where e.issue_id=i.id and i.issue_group_id=g.id and g.report_analysis_id=?
+				""", id);
+		jdbc.update(
+				"delete from issue_suggestion s using issue_group g where s.issue_group_id=g.id and g.report_analysis_id=?",
+				id);
+		jdbc.update("delete from issue i using issue_group g where i.issue_group_id=g.id and g.report_analysis_id=?",
+				id);
 		jdbc.update("delete from issue_group where report_analysis_id=?", id);
 		jdbc.update("delete from analysis_result_report where report_analysis_id=?", id);
 		jdbc.update("delete from report_analysis_area_result where report_analysis_id=?", id);
@@ -356,6 +368,148 @@ class AnalysisResultIntegrationTests {
 
 	private String cardsPath() {
 		return "/api/v1/analyses/" + id + "/issue-groups";
+	}
+
+	private ArrayNode detailedCards() throws Exception {
+		var path = Path.of("packages/contracts/analysis-dispatch/1.0.0/openapi.json");
+		var examples = (ArrayNode)json.readTree(Files.readString(path))
+				.at("/components/schemas/IssueDetailGroupInput/examples");
+		((ObjectNode)examples.get(0)).put("targetId", targetId(5));
+		((ObjectNode)examples.get(1)).put("targetId", targetId(6));
+		return examples;
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = {true, false})
+	void persistsContractDetailsOnceFromRecoveryOrCallback(boolean recoveryFirst) throws Exception {
+		useExampleBody("pdf");
+		var groups = detailedCards();
+		// 같은 문장의 두 이슈가 나뉘어 도착해도 고정 카드 ID와 수정안은 하나다.
+		var mixed = (ObjectNode)groups.get(1);
+		var part = mixed.deepCopy();
+		((ArrayNode)part.get("issues")).remove(0);
+		((ArrayNode)mixed.get("issues")).remove(1);
+		mixed.putNull("suggestion");
+		groups.add(part);
+		var snapshot = snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.SUCCEEDED);
+		var event = UUID.randomUUID();
+		dispatch.enqueue(id);
+		var now = Instant.now().plusSeconds(1);
+		var job = dispatch.claim(now, now.plusSeconds(30)).orElseThrow();
+		assertEquals(id, job.analysisId());
+		if (recoveryFirst) {
+			recovery.restoreFinished(job, snapshot);
+		}
+		finished.receive(id, event, snapshot);
+		recovery.restoreFinished(job, snapshot);
+		finished.receive(id, event, snapshot);
+		finished.receive(id, UUID.randomUUID(), snapshot);
+
+		var cards = cards().required("issueGroups");
+		assertEquals(2, cards.size());
+		var issues = jdbc.queryForList(
+				"""
+						select i.issue_group_id, a.area_code, i.severity, i.title, i.reason, i.review_guidance,
+						       e.evidence_type, e.source_title, e.source_locator, e.quoted_text, e.source_url
+						from issue i join issue_group g on g.id=i.issue_group_id
+						join report_analysis_area_result a on a.id=i.analysis_area_result_id and a.report_analysis_id=g.report_analysis_id
+						left join issue_evidence e on e.issue_id=i.id
+						where g.report_analysis_id=? order by g.source_index, i.id
+						""",
+				id);
+		assertEquals(3, issues.size());
+		for (int i = 0; i < groups.size(); i++) {
+			var expected = groups.get(i).at("/issues/0");
+			var stored = issues.get(i);
+			assertEquals(cards.get(i == 0 ? 0 : 1).required("groupId").asLong(), stored.get("issue_group_id"));
+			assertEquals(expected.required("areaCode").asString(), stored.get("area_code"));
+			assertEquals(expected.required("severity").asString(), stored.get("severity"));
+			assertEquals(expected.required("title").asString(), stored.get("title"));
+			assertEquals(expected.required("reason").asString(), stored.get("reason"));
+			assertEquals(expected.required("reviewGuidance").asString(null), stored.get("review_guidance"));
+			var evidence = expected.at("/evidences/0");
+			assertEquals(evidence.path("evidenceType").asString(null), stored.get("evidence_type"));
+			assertEquals(evidence.path("sourceTitle").asString(null), stored.get("source_title"));
+			assertEquals(evidence.path("sourceLocator").asString(null), stored.get("source_locator"));
+			assertEquals(evidence.path("quotedText").asString(null), stored.get("quoted_text"));
+			assertEquals(evidence.path("sourceUrl").asString(null), stored.get("source_url"));
+		}
+		var suggestions = jdbc.queryForList("""
+				select s.issue_group_id, s.generation_type, s.changes::text
+				from issue_suggestion s join issue_group g on g.id=s.issue_group_id
+				where g.report_analysis_id=? order by g.source_index
+				""", id);
+		assertEquals(2, suggestions.size());
+		for (int i = 0; i < suggestions.size(); i++) {
+			var expected = groups.get(i == 0 ? 0 : 2).required("suggestion");
+			var stored = suggestions.get(i);
+			assertEquals(cards.get(i).required("groupId").asLong(), stored.get("issue_group_id"));
+			assertEquals(expected.required("generationType").asString(), stored.get("generation_type"));
+			assertEquals(expected.required("changes"), json.readTree((String)stored.get("changes")));
+		}
+	}
+
+	@Test
+	void storesPartialDetailsWithNullSuggestionAndNoScoreForAnOmittedAreaResult() throws Exception {
+		useExampleBody("pdf");
+		var groups = detailedCards();
+		var first = (ObjectNode)groups.get(0);
+		first.putNull("suggestion");
+		((ObjectNode)first.at("/issues/0")).put("areaCode", "STRUCTURE");
+		((ObjectNode)groups.get(1)).putNull("suggestion");
+		var partial = snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.PARTIAL_FAILED);
+		finished.receive(id, UUID.randomUUID(), new AnalysisFinishedSnapshot(id, partial.status(), partial.finishedAt(),
+				partial.failureCode(), partial.failureReason(), partial.steps(),
+				new AnalysisFinishedSnapshot.Result(null, List.of(), groups, null)));
+		var stored = jdbc.queryForList("""
+				select a.area_code, a.deduction_score, i.title from issue i
+				join report_analysis_area_result a on a.id=i.analysis_area_result_id where a.report_analysis_id=?
+				""", id);
+		assertEquals(1, stored.size());
+		assertEquals("STRUCTURE", stored.getFirst().get("area_code"));
+		assertNull(stored.getFirst().get("deduction_score"));
+		assertEquals(first.at("/issues/0/title").asString(), stored.getFirst().get("title"));
+		assertEquals(0, jdbc.queryForObject(
+				"select count(*) from issue_suggestion s join issue_group g on g.id=s.issue_group_id where g.report_analysis_id=?",
+				Integer.class, id));
+		assertEquals(1, cards().required("issueGroups").size());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"missingGuidance", "missingLink", "relativeLink", "emptyReason", "badEvidenceType",
+		"twoReplacements", "unknownGeneration", "nonSentenceSuggestion", "mixedFormats", "conflictingSuggestions"})
+	void invalidDetailRollsBackAndTheSameEventCanBeCorrected(String error) throws Exception {
+		useExampleBody("pdf");
+		var valid = detailedCards();
+		var groups = valid.deepCopy();
+		var mixed = (ObjectNode)groups.get(1);
+		var evidence = (ObjectNode)mixed.at("/issues/0/evidences/0");
+		switch (error) {
+			case "missingGuidance" -> ((ObjectNode)mixed.at("/issues/1")).putNull("reviewGuidance");
+			case "missingLink" -> evidence.remove("sourceUrl");
+			case "relativeLink" -> evidence.put("sourceUrl", "/source");
+			case "emptyReason" -> ((ObjectNode)mixed.at("/issues/0")).put("reason", " ");
+			case "badEvidenceType" -> evidence.put("evidenceType", "UNKNOWN");
+			case "twoReplacements" ->
+				((ArrayNode)mixed.at("/suggestion/changes")).addObject().put("replacement", "다른 문장");
+			case "unknownGeneration" -> ((ObjectNode)mixed.get("suggestion")).put("generationType", "UNKNOWN");
+			case "nonSentenceSuggestion" -> mixed.put("scope", "DOCUMENT").putNull("targetId");
+			case "mixedFormats" -> mixed.remove("suggestion");
+			case "conflictingSuggestions" -> mixed.put("targetId", targetId(5));
+			default -> throw new AssertionError(error);
+		}
+		var event = UUID.randomUUID();
+		var failure = assertThrows(AnalysisException.class, () -> finished.receive(id, event,
+				snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.SUCCEEDED)));
+		assertEquals(AnalysisErrorCode.INVALID_FINISHED_SNAPSHOT, failure.getBaseErrorCode());
+		assertEquals(0,
+				jdbc.queryForObject("select count(*) from issue_group where report_analysis_id=?", Integer.class, id));
+		assertEquals(0, jdbc.queryForObject(
+				"select count(*) from report_analysis_area_result where report_analysis_id=?", Integer.class, id));
+		assertNull(jdbc.queryForObject("select ai_finished_at from report_analysis where id=?",
+				java.sql.Timestamp.class, id));
+		finished.receive(id, event, snapshotWithCards(valid, AnalysisFinishedSnapshot.Status.SUCCEEDED));
+		assertEquals(2, cards().required("issueGroups").size());
 	}
 
 	private JsonNode cards() throws Exception {

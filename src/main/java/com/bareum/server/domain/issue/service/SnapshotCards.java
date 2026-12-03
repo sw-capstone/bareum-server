@@ -24,6 +24,7 @@ import tools.jackson.databind.JsonNode;
 final class SnapshotCards {
 	record Draft(
 		int index,
+		List<JsonNode> fragments,
 		IssueScope scope,
 		DocumentTargets.Target target,
 		Set<String> summaries,
@@ -75,13 +76,15 @@ final class SnapshotCards {
 			}
 			var card = scope == IssueScope.SENTENCE ? sentences.get(target.location().targetId()) : null;
 			if (card == null) {
-				card = new Draft(i, scope, target, new LinkedHashSet<>(), EnumSet.noneOf(IssueSeverity.class),
+				card = new Draft(i, new ArrayList<>(), scope, target, new LinkedHashSet<>(),
+						EnumSet.noneOf(IssueSeverity.class),
 						EnumSet.noneOf(AnalysisAreaCode.class));
 				cards.add(card);
 				if (scope == IssueScope.SENTENCE) {
 					sentences.put(target.location().targetId(), card);
 				}
 			}
+			card.fragments().add(group);
 			addIssues(card, group, completed, invalid);
 		}
 		return cards;
