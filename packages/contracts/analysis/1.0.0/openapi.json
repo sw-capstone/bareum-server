@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.1",
   "info": {
-    "title": "분석 시작과 진행 상태 조회 API",
+    "title": "분석 시작, 진행 상태 및 결과 조회 API",
     "version": "1.0.0"
   },
   "servers": [
@@ -138,6 +138,617 @@
                     "string",
                     "null"
                   ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "AnalysisResultResponse": {
+        "type": "object",
+        "required": [
+          "analysisId",
+          "reportId",
+          "status",
+          "failureCode",
+          "failureReason",
+          "totalScore",
+          "areaResults",
+          "severityCounts",
+          "validationCoverage",
+          "reportGeneration"
+        ],
+        "properties": {
+          "analysisId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "reportId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "status": {
+            "enum": [
+              "PENDING",
+              "PROCESSING",
+              "SUCCEEDED",
+              "PARTIAL_FAILED",
+              "REPORT_GENERATION_FAILED",
+              "FAILED",
+              "CANCELLED"
+            ]
+          },
+          "failureCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failureReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "totalScore": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "areaResults": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "required": [
+                "areaCode",
+                "status",
+                "deductionScore",
+                "failureCode",
+                "failureReason"
+              ],
+              "properties": {
+                "areaCode": {
+                  "enum": [
+                    "STRUCTURE",
+                    "REGULATION",
+                    "EXPRESSION",
+                    "CONSISTENCY"
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "PENDING",
+                    "PROCESSING",
+                    "SUCCEEDED",
+                    "FAILED",
+                    "CANCELLED",
+                    "SKIPPED"
+                  ]
+                },
+                "deductionScore": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "failureCode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "failureReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "구조, 규정, 표현, 정합성 순서. 실패 또는 미수행 영역은 기록된 상태와 사유를 제공하며 감점 미확정 값은 null."
+          },
+          "severityCounts": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "HIGH",
+              "MEDIUM",
+              "LOW",
+              "UNDETERMINED"
+            ],
+            "properties": {
+              "HIGH": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "MEDIUM": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "LOW": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "UNDETERMINED": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "description": "개별 이슈 기준. 부분 실패나 실패면 이슈 카드 목록과 같이 성공한 검사 영역의 이슈만 센다. 빈 목록은 네 등급 모두 0이며, 집계할 수 없는 기존 형식이나 걸러낼 검사 영역을 알 수 없는 이슈가 있으면 null."
+          },
+          "validationCoverage": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "totalChecks",
+              "evaluatedChecks",
+              "undeterminedChecks",
+              "coverageRate"
+            ],
+            "properties": {
+              "totalChecks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "evaluatedChecks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "undeterminedChecks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "coverageRate": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100,
+                "description": "판정 완료 건수 ÷ 전체 검사 건수 × 100. 소수점 둘째 자리까지 반올림하며 전체가 0이면 null."
+              }
+            },
+            "description": "전체 검사 대상 수를 알 수 없으면 null."
+          },
+          "reportGeneration": {
+            "type": "object",
+            "required": [
+              "status",
+              "resultReportId",
+              "href"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "PENDING",
+                  "PROCESSING",
+                  "SUCCEEDED",
+                  "FAILED",
+                  "CANCELLED",
+                  "SKIPPED"
+                ]
+              },
+              "resultReportId": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "href": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "결과 리포트가 생성되면 ANALYSIS-007 조회 경로를 반환한다."
+              }
+            }
+          }
+        }
+      },
+      "IssueGroupListResponse": {
+        "type": "object",
+        "required": [
+          "analysisId",
+          "issueGroups"
+        ],
+        "properties": {
+          "analysisId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "issueGroups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "groupId",
+                "scope",
+                "summary",
+                "representativeSeverity",
+                "severities",
+                "areaCodes",
+                "sourceLocation",
+                "pdfHighlights"
+              ],
+              "properties": {
+                "groupId": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 1
+                },
+                "scope": {
+                  "enum": [
+                    "SENTENCE",
+                    "PARAGRAPH",
+                    "SECTION",
+                    "DOCUMENT"
+                  ]
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "representativeSeverity": {
+                  "enum": [
+                    "HIGH",
+                    "MEDIUM",
+                    "LOW",
+                    "UNDETERMINED"
+                  ]
+                },
+                "severities": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "HIGH",
+                      "MEDIUM",
+                      "LOW",
+                      "UNDETERMINED"
+                    ]
+                  },
+                  "uniqueItems": true,
+                  "minItems": 1
+                },
+                "areaCodes": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "STRUCTURE",
+                      "REGULATION",
+                      "EXPRESSION",
+                      "CONSISTENCY"
+                    ]
+                  },
+                  "uniqueItems": true,
+                  "minItems": 1
+                },
+                "sourceLocation": {
+                  "$ref": "#/components/schemas/IssueSourceLocation"
+                },
+                "pdfHighlights": {
+                  "$ref": "#/components/schemas/IssuePdfHighlights"
+                }
+              }
+            }
+          }
+        }
+      },
+      "IssueSourceLocation": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "required": [
+          "targetId",
+          "blockId",
+          "cellId",
+          "start",
+          "end"
+        ],
+        "properties": {
+          "targetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "blockId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cellId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "start": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "end": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "description": "문서 전체 카드는 null. 문장 오프셋은 블록 또는 셀의 text 기준 Unicode 코드 포인트이며 끝 위치는 제외한다."
+      },
+      "IssuePdfHighlights": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "page",
+            "bbox",
+            "precision",
+            "coordinateSystem"
+          ],
+          "properties": {
+            "page": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "bbox": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 4,
+              "maxItems": 4,
+              "description": "회전 전 PDF 좌상단 기준 [x0,y0,x1,y1], PDF point 단위"
+            },
+            "precision": {
+              "enum": [
+                "block",
+                "cell"
+              ]
+            },
+            "coordinateSystem": {
+              "const": "UNROTATED_PDF_POINTS"
+            }
+          }
+        },
+        "description": "위치가 확인된 블록 또는 셀의 사각형. 좌표가 없으면 빈 배열."
+      },
+      "IssueGroupDetailResponse": {
+        "type": "object",
+        "required": [
+          "groupId",
+          "analysisId",
+          "scope",
+          "originalText",
+          "sourceLocation",
+          "pdfHighlights",
+          "issues",
+          "suggestion"
+        ],
+        "properties": {
+          "groupId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "analysisId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "scope": {
+            "enum": [
+              "SENTENCE",
+              "PARAGRAPH",
+              "SECTION",
+              "DOCUMENT"
+            ]
+          },
+          "originalText": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "분석 당시 본문의 문장 또는 문단. 섹션은 제목 원문을 반환하고 문서 전체 카드는 null이다."
+          },
+          "sourceLocation": {
+            "$ref": "#/components/schemas/IssueSourceLocation"
+          },
+          "pdfHighlights": {
+            "$ref": "#/components/schemas/IssuePdfHighlights"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IssueFinding"
+            },
+            "minItems": 1
+          },
+          "suggestion": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IssueSentenceSuggestion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "카드 전체에 적용할 문장 수정안. 표시할 수 없는 검사 영역의 이슈가 섞여 있으면 null이다."
+          }
+        }
+      },
+      "IssueFinding": {
+        "type": "object",
+        "required": [
+          "issueId",
+          "areaCode",
+          "severity",
+          "title",
+          "reason",
+          "reviewGuidance",
+          "evidences"
+        ],
+        "properties": {
+          "issueId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "areaCode": {
+            "enum": [
+              "STRUCTURE",
+              "REGULATION",
+              "EXPRESSION",
+              "CONSISTENCY"
+            ]
+          },
+          "severity": {
+            "enum": [
+              "HIGH",
+              "MEDIUM",
+              "LOW",
+              "UNDETERMINED"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "pattern": "\\S",
+            "maxLength": 255,
+            "description": "개별 이슈의 짧은 설명"
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "판정 사유. UNDETERMINED이면 판정을 보류한 이유를 적는다."
+          },
+          "reviewGuidance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "\\S",
+            "description": "사용자가 확인할 사항. 확인할 사항이 없으면 null을 보낸다."
+          },
+          "evidences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IssueEvidence"
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "severity": {
+                  "const": "UNDETERMINED"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "reviewGuidance": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "IssueEvidence": {
+        "type": "object",
+        "required": [
+          "evidenceType",
+          "sourceTitle",
+          "sourceLocator",
+          "quotedText",
+          "sourceUrl"
+        ],
+        "properties": {
+          "evidenceType": {
+            "enum": [
+              "LAW",
+              "LOCAL_LAW",
+              "ADMINISTRATIVE_RULE",
+              "GUIDELINE",
+              "HIGHER_LEVEL_PLAN",
+              "POLICY",
+              "OFFICIAL_DOCUMENT",
+              "INTERNAL_DIRECTIVE",
+              "OTHER"
+            ]
+          },
+          "sourceTitle": {
+            "type": "string",
+            "pattern": "\\S",
+            "maxLength": 255
+          },
+          "sourceLocator": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 255,
+            "description": "근거 문서 안의 조문, 페이지 또는 표 번호 등 인용 위치"
+          },
+          "quotedText": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "출처에서 실제로 인용한 구절"
+          },
+          "sourceUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "근거 원문 링크. 공개 링크가 없으면 null을 보낸다."
+          }
+        }
+      },
+      "IssueSentenceSuggestion": {
+        "type": "object",
+        "required": [
+          "generationType",
+          "changes"
+        ],
+        "properties": {
+          "generationType": {
+            "enum": [
+              "RULE",
+              "LLM"
+            ],
+            "description": "RULE은 규칙으로 만든 제안, LLM은 모델이 작성한 제안이다."
+          },
+          "changes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "replacement"
+              ],
+              "properties": {
+                "replacement": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "description": "카드의 모든 이슈를 고려해 제안하는 수정 후 문장 전체"
                 }
               }
             }
@@ -329,6 +940,229 @@
           },
           "500": {
             "description": "분석 단계 누락 (ANALYSIS-0023)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analyses/{analysisId}/result": {
+      "get": {
+        "operationId": "getAnalysisResult",
+        "summary": "ANALYSIS-003 분석 결과 집계 조회",
+        "description": "본인 분석에서 확보한 결과를 조회한다. 이슈가 없는 정상 결과, 검사 부분 실패, 결과가 남은 전체 실패, 리포트 생성 중과 리포트 생성 실패도 조회할 수 있다.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysisId",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "확보한 분석 결과 및 리포트 생성 상태",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisResultResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "분석 ID 형식 오류",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 실패",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "본인이 조회할 수 있는 분석이 없음 (ANALYSIS-0014)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "조회 가능한 결과 없음 (ANALYSIS-0025)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "분석 단계 누락 (ANALYSIS-0023)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analyses/{analysisId}/issue-groups": {
+      "get": {
+        "operationId": "listAnalysisIssueGroups",
+        "summary": "ISSUE-007 이슈 카드 목록 조회",
+        "description": "문서 전체 카드를 먼저 반환하고 나머지는 본문 순서로 정렬한다. 카드는 위치 하나에 한 장이며(문서 전체 카드 제외), 부분 실패 시 완료된 검사 영역만 표시한다. 대표 심각도는 HIGH, MEDIUM, LOW, UNDETERMINED 순이다.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysisId",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "이슈 카드 목록",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueGroupListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "분석 ID 형식 오류",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 실패",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "본인이 조회할 수 있는 분석이 없음 (ANALYSIS-0014)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "분석 결과가 없음 (ANALYSIS-0025) 또는 기존 결과에서 카드 목록을 구성할 수 없음 (ISSUE-0010)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/issue-groups/{groupId}": {
+      "get": {
+        "operationId": "getIssueGroupDetail",
+        "summary": "ISSUE-001 이슈 카드 상세 조회",
+        "description": "본인의 분석에서 선택한 카드와 분석 당시의 원문 및 위치를 조회한다. 부분 실패한 분석은 완료된 검사 영역의 이슈만 반환한다.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "이슈 카드 상세",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueGroupDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "카드 ID 형식 오류",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 실패",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "카드가 없거나 표시할 수 없음 (ISSUE-0011)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "분석 결과 없음 (ANALYSIS-0025), 상세 정보 없음 (ISSUE-0012) 또는 원문 조회 불가 (ISSUE-0013)",
             "content": {
               "application/problem+json": {
                 "schema": {

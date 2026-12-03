@@ -15,6 +15,7 @@ import com.bareum.server.domain.report.entity.ReportContent;
 import com.bareum.server.global.entity.BaseTimeEntity;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -58,6 +59,9 @@ public class ReportAnalysis extends BaseTimeEntity {
 	@JdbcTypeCode(SqlTypes.JSON)
 	@Column(name = "ai_issue_groups", columnDefinition = "jsonb")
 	private JsonNode aiIssueGroups;
+
+	@Embedded
+	private ValidationCoverage validationCoverage;
 
 	@Enumerated(EnumType.STRING)
 	@Column(name = "status", nullable = false, length = 30)
@@ -142,15 +146,21 @@ public class ReportAnalysis extends BaseTimeEntity {
 				&& score.stripTrailingZeros().scale() <= 2;
 	}
 
-	public void recordAiCompletion(Instant finishedAt, JsonNode issueGroups) {
+	public void recordAiCompletion(Instant finishedAt, JsonNode issueGroups, ValidationCoverage validationCoverage) {
 		requireProcessing();
 		aiFinishedAt = Objects.requireNonNull(finishedAt);
 		aiIssueGroups = issueGroups == null ? null : issueGroups.deepCopy();
+		this.validationCoverage = validationCoverage;
 	}
 
 	public boolean isVisible() {
 		var report = content.getReport();
 		return deletedAt == null && report.getDeletedAt() == null && report.getIntakeCancelledAt() == null;
+	}
+
+	// 대기 중이거나 취소된 분석은 결과 집계와 이슈 카드를 조회할 수 없다.
+	public boolean hasQueryableResult() {
+		return status != AnalysisStatus.PENDING && status != AnalysisStatus.CANCELLED;
 	}
 
 	public boolean isAwaitingAiResult() {
@@ -205,6 +215,7 @@ public class ReportAnalysis extends BaseTimeEntity {
 		this.finishedAt = finishedAt;
 		totalScore = null;
 		aiIssueGroups = null;
+		validationCoverage = null;
 		status = AnalysisStatus.CANCELLED;
 	}
 

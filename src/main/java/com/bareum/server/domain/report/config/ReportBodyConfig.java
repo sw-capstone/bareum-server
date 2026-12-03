@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import com.bareum.server.domain.report.body.BodyAssembler;
+import com.bareum.server.domain.report.body.BodyJson;
 import com.bareum.server.domain.report.body.TextSegmenter;
 import com.bareum.server.domain.report.body.pdf.PdfBodyConverter;
 
@@ -35,5 +36,10 @@ public class ReportBodyConfig {
 	@Bean
 	public PdfBodyConverter pdfBodyConverter(BodyAssembler bodyAssembler) {
 		return new PdfBodyConverter(bodyAssembler);
+	}
+
+	@Bean
+	public BodyJson bodyJson() {
+		return new BodyJson();
 	}
 }

@@ -73,6 +73,8 @@ Spring이 접수 응답을 놓치거나 분석 진행 콜백이 끊겼을 때 `G
 
 `result`를 보내면 `areaResults`와 `issueGroups`는 배열이어야 한다. 영역별 상세 결과는 해당 항목의 `resultDetail`에 담을 수 있다. 총점과 감점은 소수점 이하 두 자리까지 저장할 수 있다.
 
+종료 콜백과 상태 복구 응답은 같은 `result.validationCoverage`를 사용한다. 예를 들어 전체 검사 대상이 10건이고 판정 완료가 8건, 판단 보류가 2건이면 `{"totalChecks": 10, "evaluatedChecks": 8, "undeterminedChecks": 2}`를 보낸다. 전체 대상이 0건으로 확인되면 세 값 모두 0을 보낸다. 전체 대상 수를 모르거나 집계 정보가 없으면 필드를 생략하거나 `null`로 보낸다.
+
 ## 접수 기록이 없거나 조회할 수 없을 때
 
 | AI 상황 | 반환할 응답 | Spring 동작 |

@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.context.request.async.DeferredResult;
 
 import com.bareum.server.domain.analysis.dto.request.AnalysisStartRequest;
+import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse;
 import com.bareum.server.domain.analysis.dto.response.AnalysisStartResponse;
 import com.bareum.server.domain.analysis.dto.response.AnalysisStatusResponse;
 import com.bareum.server.global.security.LoginPrincipal;
@@ -95,6 +96,38 @@ public interface AnalysisControllerDocs {
 	DeferredResult<ResponseEntity<AnalysisStatusResponse>> status(
 		@Positive @PathVariable long analysisId,
 		@PositiveOrZero @RequestParam(required = false) Long afterVersion,
+		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
+	);
+
+	@Operation(operationId = "getAnalysisResult",
+		summary = "분석 결과 집계 조회",
+		description = "ANALYSIS-003. 본인 분석의 점수, 영역별 결과, 심각도별 건수, 검증 커버리지와 리포트 생성 상태를 조회합니다.")
+	@GetMapping(value = "/{analysisId}/result", produces = MediaType.APPLICATION_JSON_VALUE)
+	@ApiResponse(responseCode = "200",
+		description = "조회 가능한 분석 결과",
+		content = @Content(schema = @Schema(implementation = AnalysisResultResponse.class)))
+	@ApiResponse(responseCode = "400",
+		description = "분석 ID 형식 오류",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/BadRequestProblemDetail")))
+	@ApiResponse(responseCode = "401",
+		description = "인증 실패",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "404",
+		description = "본인이 조회할 수 있는 분석이 없음",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "409",
+		description = "조회 가능한 결과 없음 (ANALYSIS-0025)",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "500",
+		description = "분석 단계 누락 (ANALYSIS-0023)",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	AnalysisResultResponse result(
+		@Positive @PathVariable long analysisId,
 		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
 	);
 }

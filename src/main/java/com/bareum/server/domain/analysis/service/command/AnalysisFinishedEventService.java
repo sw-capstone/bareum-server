@@ -3,6 +3,7 @@ package com.bareum.server.domain.analysis.service.command;
 import java.time.Clock;
 import java.util.EnumMap;
 import java.util.UUID;
+import java.util.function.Function;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -11,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.bareum.server.domain.analysis.entity.ReportAnalysis;
 import com.bareum.server.domain.analysis.entity.ReportAnalysisAreaResult;
 import com.bareum.server.domain.analysis.entity.ReportAnalysisStep;
+import com.bareum.server.domain.analysis.enums.AnalysisAreaCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.exception.AnalysisErrorCode;
 import com.bareum.server.domain.analysis.exception.AnalysisException;
@@ -32,6 +34,7 @@ public class AnalysisFinishedEventService {
 	private final ReportAnalysisAreaResultRepository reportAnalysisAreaResultRepository;
 	private final AnalysisDispatchUpdateRepository analysisDispatchUpdateRepository;
 	private final Clock clock;
+	private final IssueCardRegistrar issueCards;
 
 	// 종료 알림 접수
 	@Transactional
@@ -90,17 +93,31 @@ public class AnalysisFinishedEventService {
 	private void saveResult(ReportAnalysis analysis, AnalysisFinishedSnapshot snapshot) {
 		var result = snapshot.result();
 		if (result == null || snapshot.status() == AnalysisFinishedSnapshot.Status.CANCELLED) {
-			analysis.recordAiCompletion(snapshot.finishedAt(), null);
+			analysis.recordAiCompletion(snapshot.finishedAt(), null, null);
 			return;
 		}
-		analysis.recordAiCompletion(snapshot.finishedAt(), result.issueGroups());
+		var areaForIssue = saveAreaResults(analysis, snapshot);
+		issueCards.register(analysis, result.issueGroups(), areaForIssue);
+		analysis.recordAiCompletion(snapshot.finishedAt(), result.issueGroups(), result.validationCoverage());
 		if (result.totalScore() != null) {
 			analysis.recordScore(result.totalScore());
 		}
-		for (var area : result.areaResults()) {
+	}
+
+	private Function<AnalysisAreaCode, ReportAnalysisAreaResult> saveAreaResults(
+		ReportAnalysis analysis,
+		AnalysisFinishedSnapshot snapshot
+	) {
+		var areas = new EnumMap<AnalysisAreaCode, ReportAnalysisAreaResult>(AnalysisAreaCode.class);
+		for (var area : snapshot.result().areaResults()) {
 			var detail = area.resultDetail();
-			reportAnalysisAreaResultRepository.save(ReportAnalysisAreaResult.create(analysis, area.deductionScore(),
-					area.areaCode(), detail == null || detail.isNull() ? null : detail));
+			var row = ReportAnalysisAreaResult.create(analysis, area.deductionScore(), area.areaCode(),
+					detail == null || detail.isNull() ? null : detail);
+			areas.put(area.areaCode(), reportAnalysisAreaResultRepository.save(row));
 		}
+		// 시작하지 않은 영역의 이슈는 validateFor에서 거절했다.
+		// 부분 결과에 이슈만 남은 검사 영역은 감점과 상세 결과를 비운 채 연결한다.
+		return code -> areas.computeIfAbsent(code, missing -> reportAnalysisAreaResultRepository.save(
+				ReportAnalysisAreaResult.create(analysis, null, missing, null)));
 	}
 }

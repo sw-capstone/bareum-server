@@ -387,6 +387,12 @@ class AnalysisDispatchWorkerIntegrationTests {
 		worker.runOnce();
 		now = due(id);
 		var snapshot = finished(id, status);
+		if (status.equals("PARTIAL_FAILED")) {
+			((ObjectNode)snapshot.path("result")).putObject("validationCoverage")
+					.put("totalChecks", 10)
+					.put("evaluatedChecks", 8)
+					.put("undeterminedChecks", 2);
+		}
 		reply(200, snapshot.toString());
 		assertTrue(worker.runOnce());
 		assertFalse(worker.runOnce());
@@ -411,6 +417,10 @@ class AnalysisDispatchWorkerIntegrationTests {
 		} else {
 			assertEquals(status.equals("CANCELLED") ? "CANCELLED" : "SKIPPED", stepStatus(id, "REPORT_GENERATION"));
 			if (status.equals("PARTIAL_FAILED")) {
+				assertEquals(1, jdbc.queryForObject("""
+						select count(*) from report_analysis where id=? and total_checks=10
+						    and evaluated_checks=8 and undetermined_checks=2
+						""", Integer.class, id));
 				assertEquals("AI_FAILED",
 						jdbc.queryForObject("select failure_code from report_analysis where id=?", String.class, id));
 				assertEquals(1,

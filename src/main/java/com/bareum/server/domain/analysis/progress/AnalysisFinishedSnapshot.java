@@ -2,10 +2,12 @@ package com.bareum.server.domain.analysis.progress;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 
 import com.bareum.server.domain.analysis.entity.ReportAnalysis;
+import com.bareum.server.domain.analysis.entity.ValidationCoverage;
 import com.bareum.server.domain.analysis.enums.AnalysisAreaCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
@@ -33,7 +35,8 @@ public record AnalysisFinishedSnapshot(
 	public record Result(
 		BigDecimal totalScore,
 		List<AreaResult> areaResults,
-		JsonNode issueGroups
+		JsonNode issueGroups,
+		ValidationCoverage validationCoverage
 	) {
 	}
 
@@ -89,14 +92,28 @@ public record AnalysisFinishedSnapshot(
 					|| (area.deductionScore() != null && !ReportAnalysis.isStorableScore(area.deductionScore()))) {
 				throw invalidSnapshot();
 			}
-			var code = AnalysisStepCode.valueOf(area.areaCode().name());
-			if (steps.stream().anyMatch(step -> step.stepCode() == code && step.startedAt() == null)) {
+			if (!started(area.areaCode())) {
 				throw invalidSnapshot();
+			}
+		}
+		// 시작하지 않은 검사 영역의 이슈는 계약 위반이다. 영역 형식 검사는 카드를 해석할 때 한다.
+		for (var group : result.issueGroups()) {
+			for (var issue : group.path("issues")) {
+				var area = issue.path("areaCode");
+				if (area.isString() && Arrays.stream(AnalysisAreaCode.values())
+						.anyMatch(code -> code.name().equals(area.asString()) && !started(code))) {
+					throw invalidSnapshot();
+				}
 			}
 		}
 		if (status == Status.SUCCEEDED && areas.size() != AnalysisAreaCode.values().length) {
 			throw invalidSnapshot();
 		}
+	}
+
+	private boolean started(AnalysisAreaCode area) {
+		var code = AnalysisStepCode.valueOf(area.name());
+		return steps.stream().noneMatch(step -> step.stepCode() == code && step.startedAt() == null);
 	}
 
 	public Instant firstObservedAt() {
