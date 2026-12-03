@@ -1,0 +1,92 @@
+package com.bareum.server.domain.issue.service;
+
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.List;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.bareum.server.domain.analysis.entity.ReportAnalysis;
+import com.bareum.server.domain.analysis.enums.AnalysisAreaCode;
+import com.bareum.server.domain.analysis.enums.AnalysisStatus;
+import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
+import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
+import com.bareum.server.domain.analysis.exception.AnalysisErrorCode;
+import com.bareum.server.domain.analysis.exception.AnalysisException;
+import com.bareum.server.domain.analysis.repository.ReportAnalysisRepository;
+import com.bareum.server.domain.analysis.repository.ReportAnalysisStepRepository;
+import com.bareum.server.domain.issue.dto.IssueGroupListResponse;
+import com.bareum.server.domain.issue.entity.IssueGroup;
+import com.bareum.server.domain.issue.exception.IssueErrorCode;
+import com.bareum.server.domain.issue.exception.IssueException;
+import com.bareum.server.domain.issue.repository.IssueGroupRepository;
+
+import lombok.RequiredArgsConstructor;
+import tools.jackson.databind.JsonNode;
+
+@Service
+@RequiredArgsConstructor
+public class IssueGroupService {
+	private final IssueGroupRepository groups;
+	private final ReportAnalysisRepository analyses;
+	private final ReportAnalysisStepRepository steps;
+
+	// 종료 콜백과 복구 조회가 분석 행을 잠근 같은 트랜잭션 안에서 한 번만 호출한다.
+	public void register(ReportAnalysis analysis, JsonNode raw) {
+		// 이전 계약은 카드 내부 형식을 지정하지 않았다. 원래 분석 결과는 계속 수신한다.
+		if (raw.values().stream().noneMatch(group -> group.has("scope"))) {
+			return;
+		}
+		var cards = SnapshotCards.read(raw, () -> analysis.getContent().getContent(),
+				EnumSet.allOf(AnalysisAreaCode.class),
+				() -> new AnalysisException(AnalysisErrorCode.INVALID_FINISHED_SNAPSHOT));
+		for (var card : cards) {
+			String targetId = card.target() == null ? null : card.target().location().targetId().toString();
+			groups.save(IssueGroup.fromSnapshot(analysis, card.scope(), targetId, card.index()));
+		}
+	}
+
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+	public IssueGroupListResponse get(long memberId, long analysisId) {
+		var analysis = analyses.findOwnedResult(memberId, analysisId)
+				.orElseThrow(() -> new AnalysisException(AnalysisErrorCode.ANALYSIS_NOT_FOUND))
+				.getAnalysis();
+		var raw = analysis.getAiIssueGroups();
+		if (analysis.getStatus() == AnalysisStatus.PENDING || analysis.getStatus() == AnalysisStatus.CANCELLED
+				|| raw == null) {
+			throw new AnalysisException(AnalysisErrorCode.ANALYSIS_RESULT_UNAVAILABLE);
+		}
+		if (raw.isEmpty()) {
+			return new IssueGroupListResponse(analysisId, List.of());
+		}
+		var completed = EnumSet.allOf(AnalysisAreaCode.class);
+		if (analysis.getStatus() == AnalysisStatus.PARTIAL_FAILED || analysis.getStatus() == AnalysisStatus.FAILED) {
+			var succeeded = EnumSet.noneOf(AnalysisStepCode.class);
+			steps.findActiveSteps(analysisId)
+					.stream()
+					.filter(step -> step.getStatus() == AnalysisStepStatus.SUCCEEDED)
+					.forEach(step -> succeeded.add(step.getStepCode()));
+			completed.removeIf(area -> !succeeded.contains(AnalysisStepCode.valueOf(area.name())));
+		}
+		var cards = SnapshotCards.read(raw, () -> analysis.getContent().getContent(), completed,
+				() -> new IssueException(IssueErrorCode.ISSUE_CARDS_UNAVAILABLE));
+		var ids = new HashMap<Integer, Long>();
+		groups.findByReportAnalysisIdAndSourceIndexIsNotNull(analysisId)
+				.forEach(group -> ids.put(group.getSourceIndex(), group.getId()));
+		return new IssueGroupListResponse(analysisId, cards.stream()
+				.filter(card -> !card.severities().isEmpty())
+				.sorted(Comparator.comparingInt(SnapshotCards.Draft::order)
+						.thenComparingInt(SnapshotCards.Draft::index))
+				.map(card -> {
+					var id = ids.get(card.index());
+					if (id == null) {
+						throw new IssueException(IssueErrorCode.ISSUE_CARDS_UNAVAILABLE);
+					}
+					return card.response(id);
+				})
+				.toList());
+	}
+}

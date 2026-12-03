@@ -20,6 +20,7 @@ import com.bareum.server.domain.analysis.repository.AnalysisDispatchUpdateReposi
 import com.bareum.server.domain.analysis.repository.ReportAnalysisAreaResultRepository;
 import com.bareum.server.domain.analysis.repository.ReportAnalysisRepository;
 import com.bareum.server.domain.analysis.repository.ReportAnalysisStepRepository;
+import com.bareum.server.domain.issue.service.IssueGroupService;
 
 import lombok.RequiredArgsConstructor;
 
@@ -32,6 +33,7 @@ public class AnalysisFinishedEventService {
 	private final ReportAnalysisAreaResultRepository reportAnalysisAreaResultRepository;
 	private final AnalysisDispatchUpdateRepository analysisDispatchUpdateRepository;
 	private final Clock clock;
+	private final IssueGroupService issueGroups;
 
 	// 종료 알림 접수
 	@Transactional
@@ -93,6 +95,7 @@ public class AnalysisFinishedEventService {
 			analysis.recordAiCompletion(snapshot.finishedAt(), null, null);
 			return;
 		}
+		issueGroups.register(analysis, result.issueGroups());
 		analysis.recordAiCompletion(snapshot.finishedAt(), result.issueGroups(), result.validationCoverage());
 		if (result.totalScore() != null) {
 			analysis.recordScore(result.totalScore());

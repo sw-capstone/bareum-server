@@ -28,10 +28,13 @@ import com.bareum.server.domain.analysis.entity.ValidationCoverage;
 import com.bareum.server.domain.analysis.enums.AnalysisAreaCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
+import com.bareum.server.domain.analysis.exception.AnalysisException;
 import com.bareum.server.domain.analysis.generation.AnalysisReportGenerationJob;
 import com.bareum.server.domain.analysis.progress.AnalysisFinishedSnapshot;
 import com.bareum.server.domain.analysis.progress.StepProgress;
+import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository;
 import com.bareum.server.domain.analysis.service.command.AnalysisFinishedEventService;
+import com.bareum.server.domain.analysis.service.command.AnalysisStatusRecoveryService;
 import com.bareum.server.domain.auth.service.EmailLoginCredentialService.ValidatedMember;
 import com.bareum.server.domain.auth.service.LoginSessionService;
 import com.bareum.server.domain.member.entity.Member;
@@ -50,6 +53,10 @@ class AnalysisResultIntegrationTests {
 	private LoginSessionService sessions;
 	@Autowired
 	private AnalysisFinishedEventService finished;
+	@Autowired
+	private AnalysisDispatchRepository dispatch;
+	@Autowired
+	private AnalysisStatusRecoveryService recovery;
 	@Autowired
 	private AnalysisReportGenerationJob generation;
 	@Autowired
@@ -85,6 +92,7 @@ class AnalysisResultIntegrationTests {
 	@AfterEach
 	void cleanUp() {
 		http.close();
+		jdbc.update("delete from issue_group where report_analysis_id=?", id);
 		jdbc.update("delete from analysis_result_report where report_analysis_id=?", id);
 		jdbc.update("delete from report_analysis_area_result where report_analysis_id=?", id);
 		jdbc.update("delete from report_analysis_step where report_analysis_id=?", id);
@@ -232,11 +240,173 @@ class AnalysisResultIntegrationTests {
 	}
 
 	@Test
-	void servedOperationMatchesPublishedContract() throws Exception {
+	void cardsKeepTheirIdsAcrossRecoveryAndCallbackAndFollowDocumentOrder() throws Exception {
+		useExampleBody("pdf");
+		var groups = json.createArrayNode();
+		groups.add(card("SENTENCE", 10, "표 확인", "LOW", "EXPRESSION"));
+		groups.add(card("SENTENCE", 6, "근거 확인", "UNDETERMINED", "REGULATION"));
+		groups.add(card("DOCUMENT", 0, "문서 구조", "MEDIUM", "STRUCTURE"));
+		groups.add(card("SECTION", 3, "제목 확인", "LOW", "STRUCTURE"));
+		groups.add(card("SENTENCE", 5, "첫 문장", "MEDIUM", "REGULATION"));
+		groups.add(card("SENTENCE", 6, "표현 확인", "HIGH", "EXPRESSION"));
+		groups.add(card("DOCUMENT", 0, "문서 일관성", "LOW", "CONSISTENCY"));
+		groups.add(card("PARAGRAPH", 4, "문단 확인", "LOW", "EXPRESSION"));
+
+		var snapshot = snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.SUCCEEDED);
+		dispatch.enqueue(id);
+		var now = Instant.now().plusSeconds(1);
+		var job = dispatch.claim(now, now.plusSeconds(30)).orElseThrow();
+		assertEquals(id, job.analysisId());
+		recovery.restoreFinished(job, snapshot);
+		var response = cards();
+		assertEquals(id, response.required("analysisId").asLong());
+		var rows = response.required("issueGroups");
+		assertEquals(List.of("문서 구조", "문서 일관성", "제목 확인", "문단 확인", "첫 문장", "근거 확인 표현 확인", "표 확인"),
+				rows.values().stream().map(row -> row.required("summary").asString()).toList());
+		assertEquals(7L, rows.values().stream().map(row -> row.required("groupId").asLong()).distinct().count());
+		assertTrue(rows.at("/0/sourceLocation").isNull());
+		assertTrue(rows.at("/0/pdfHighlights").isEmpty());
+		assertEquals(targetId(1), rows.at("/2/sourceLocation/blockId").asString());
+		assertEquals(targetId(4), rows.at("/3/sourceLocation/targetId").asString());
+		assertTrue(rows.at("/3/sourceLocation/start").isNull());
+		assertEquals(targetId(6), rows.at("/5/sourceLocation/targetId").asString());
+		assertEquals(10, rows.at("/5/sourceLocation/start").asInt());
+		assertEquals(23, rows.at("/5/sourceLocation/end").asInt());
+		assertEquals("HIGH", rows.at("/5/representativeSeverity").asString());
+		assertEquals(json.readTree("[\"HIGH\",\"UNDETERMINED\"]"), rows.at("/5/severities"));
+		assertEquals(json.readTree("[\"REGULATION\",\"EXPRESSION\"]"), rows.at("/5/areaCodes"));
+		var highlight = rows.at("/5/pdfHighlights/0");
+		assertEquals("UNROTATED_PDF_POINTS", highlight.required("coordinateSystem").asString());
+		assertEquals(1, highlight.required("page").asInt());
+		assertEquals(List.of(50.0, 80.0, 500.0, 130.0),
+				highlight.required("bbox").values().stream().map(JsonNode::asDouble).toList());
+		assertEquals("block", highlight.required("precision").asString());
+		assertEquals(targetId(9), rows.at("/6/sourceLocation/cellId").asString());
+		assertEquals("cell", rows.at("/6/pdfHighlights/0/precision").asString());
+
+		recovery.restoreFinished(job, snapshot);
+		var eventId = UUID.randomUUID();
+		finished.receive(id, eventId, snapshot);
+		finished.receive(id, eventId, snapshot);
+		jdbc.update("update report_analysis set status='REPORT_GENERATION_FAILED' where id=?", id);
+		assertEquals(response, cards());
+		assertEquals(7,
+				jdbc.queryForObject("select count(*) from issue_group where report_analysis_id=?", Integer.class, id));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"PARTIAL_FAILED", "FAILED"})
+	void onlyCompletedAreasContributeToCardsAndTextKeepsCodePointLocations(String status) throws Exception {
+		useExampleBody("direct-input");
+		var groups = json.createArrayNode();
+		groups.add(card("SENTENCE", 32, "실패 영역", "HIGH", "REGULATION"));
+		groups.add(card("DOCUMENT", 0, "누락된 영역", "MEDIUM", "EXPRESSION"));
+		groups.add(card("SENTENCE", 32, "구조 확인", "LOW", "STRUCTURE"));
+		groups.add(card("SENTENCE", 30, "앞 문장", "LOW", "STRUCTURE"));
+		finished.receive(id, UUID.randomUUID(),
+				snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.valueOf(status)));
+		var rows = cards().required("issueGroups");
+		assertEquals(2, rows.size());
+		assertEquals(targetId(30), rows.at("/0/sourceLocation/targetId").asString());
+		assertEquals("구조 확인", rows.at("/1/summary").asString());
+		assertEquals("LOW", rows.at("/1/representativeSeverity").asString());
+		assertEquals(json.readTree("[\"STRUCTURE\"]"), rows.at("/1/areaCodes"));
+		assertEquals(3, rows.at("/1/sourceLocation/end").asInt());
+		assertTrue(rows.at("/1/pdfHighlights").isArray());
+		assertTrue(rows.at("/1/pdfHighlights").isEmpty());
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = {4, 999})
+	void rejectsWrongTypeAndUnknownTargetAndAllowsCorrectedRedelivery(int badTarget) throws Exception {
+		useExampleBody("pdf");
+		var groups = json.createArrayNode();
+		groups.add(card("DOCUMENT", 0, "전체", "LOW", "STRUCTURE"));
+		groups.add(card("SENTENCE", badTarget, "확인", "HIGH", "EXPRESSION"));
+		var eventId = UUID.randomUUID();
+		assertThrows(AnalysisException.class, () -> finished.receive(id, eventId,
+				snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.SUCCEEDED)));
+		assertEquals(0,
+				jdbc.queryForObject("select count(*) from issue_group where report_analysis_id=?", Integer.class, id));
+		assertEquals(409, get(cardsPath(), token).statusCode());
+		groups.set(1, card("SENTENCE", 6, "확인", "HIGH", "EXPRESSION"));
+		finished.receive(id, eventId, snapshotWithCards(groups, AnalysisFinishedSnapshot.Status.SUCCEEDED));
+		assertEquals(2, cards().required("issueGroups").size());
+	}
+
+	@Test
+	void cardsDistinguishHiddenUnavailableLegacyAndEmptyResults() throws Exception {
+		assertEquals(401, get(cardsPath(), null).statusCode());
+		assertEquals(409, get(cardsPath(), token).statusCode());
+		var other = createMember();
+		try {
+			assertEquals(404, get(cardsPath(), tokenFor(other)).statusCode());
+		} finally {
+			deleteMember(other.getId());
+		}
+		storeResult("SUCCEEDED", "[{\"futureField\":true}]");
+		var legacy = get(cardsPath(), token);
+		assertEquals(409, legacy.statusCode());
+		assertEquals("ISSUE-0010", json.readTree(legacy.body()).required("code").asString());
+		storeResult("SUCCEEDED", "[]");
+		assertEquals(json.createArrayNode(), cards().required("issueGroups"));
+		jdbc.update("update report set deleted_at=now() where id=?", report);
+		assertEquals(404, get(cardsPath(), token).statusCode());
+	}
+
+	private String cardsPath() {
+		return "/api/v1/analyses/" + id + "/issue-groups";
+	}
+
+	private JsonNode cards() throws Exception {
+		var response = get(cardsPath(), token);
+		assertEquals(200, response.statusCode(), response.body());
+		return json.readTree(response.body());
+	}
+
+	private void useExampleBody(String name) throws Exception {
+		var path = Path.of("packages/contracts/report-content/1.0.0/examples", name + ".example.json");
+		jdbc.update("update report_content set content=?::jsonb where id=?", Files.readString(path), content);
+	}
+
+	private static String targetId(int number) {
+		return "10000000-0000-4000-8000-%012d".formatted(number);
+	}
+
+	private JsonNode card(String scope, int target, String summary, String severity, String area) {
+		var card = json.createObjectNode();
+		card.put("scope", scope);
+		card.put("targetId", target == 0 ? null : targetId(target));
+		card.put("summary", summary);
+		card.putArray("issues").addObject().put("severity", severity).put("areaCode", area);
+		return card;
+	}
+
+	private AnalysisFinishedSnapshot snapshotWithCards(JsonNode groups, AnalysisFinishedSnapshot.Status status) {
+		var end = Instant.now();
+		boolean success = status == AnalysisFinishedSnapshot.Status.SUCCEEDED;
+		var steps = Arrays.stream(AnalysisStepCode.values())
+				.filter(code -> code != AnalysisStepCode.REPORT_GENERATION)
+				.map(code -> success || code == AnalysisStepCode.STRUCTURE
+						? new StepProgress(code, AnalysisStepStatus.SUCCEEDED, end.minusSeconds(1), end, null, null)
+						: new StepProgress(code, AnalysisStepStatus.SKIPPED, null, end, null, null))
+				.toList();
+		var areas = Arrays.stream(AnalysisAreaCode.values())
+				.filter(area -> success || area == AnalysisAreaCode.STRUCTURE)
+				.map(area -> new AnalysisFinishedSnapshot.AreaResult(area, BigDecimal.ZERO, null))
+				.toList();
+		return new AnalysisFinishedSnapshot(id, status, end, success ? null : "CHECK_FAILED", success ? null : "검사 중단",
+				steps,
+				new AnalysisFinishedSnapshot.Result(success ? BigDecimal.valueOf(100) : null, areas, groups, null));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"result", "issue-groups"})
+	void servedOperationMatchesPublishedContract(String operation) throws Exception {
 		var contract = json.readTree(Files.readString(Path.of("packages/contracts/analysis/1.0.0/openapi.json")))
-				.at("/paths/~1analyses~1{analysisId}~1result/get");
+				.at("/paths/~1analyses~1{analysisId}~1" + operation + "/get");
 		var docs = get("/v3/api-docs", null);
-		var served = json.readTree(docs.body()).at("/paths/~1api~1v1~1analyses~1{analysisId}~1result/get");
+		var served = json.readTree(docs.body()).at("/paths/~1api~1v1~1analyses~1{analysisId}~1" + operation + "/get");
 		assertEquals(contract.required("operationId"), served.required("operationId"));
 		assertEquals(contract.required("responses").propertyNames(), served.required("responses").propertyNames());
 		assertEquals(contract.at("/responses/200/content/application~1json/schema/$ref"),

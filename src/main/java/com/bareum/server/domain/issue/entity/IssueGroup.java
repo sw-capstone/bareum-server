@@ -43,6 +43,16 @@ public class IssueGroup extends BaseTimeEntity {
 	@Column(name = "scope", nullable = false, length = 30)
 	private IssueScope scope;
 
+	@Column(name = "source_index")
+	private Integer sourceIndex;
+
+	// AI 결과 배열의 첫 위치를 보존해 이후 조회에서도 같은 카드 ID를 사용한다.
+	public static IssueGroup fromSnapshot(ReportAnalysis analysis, IssueScope scope, String targetId, int index) {
+		var group = scope == IssueScope.DOCUMENT ? forDocument(analysis) : forTarget(analysis, scope, targetId);
+		group.sourceIndex = index;
+		return group;
+	}
+
 	private IssueGroup(ReportAnalysis reportAnalysis, String targetId, IssueScope scope) {
 		this.reportAnalysis = reportAnalysis;
 		this.targetId = targetId;
