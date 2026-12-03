@@ -6,6 +6,7 @@ import java.util.EnumSet;
 import java.util.List;
 
 import com.bareum.server.domain.analysis.entity.ReportAnalysis;
+import com.bareum.server.domain.analysis.entity.ValidationCoverage;
 import com.bareum.server.domain.analysis.enums.AnalysisAreaCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
@@ -33,7 +34,8 @@ public record AnalysisFinishedSnapshot(
 	public record Result(
 		BigDecimal totalScore,
 		List<AreaResult> areaResults,
-		JsonNode issueGroups
+		JsonNode issueGroups,
+		ValidationCoverage validationCoverage
 	) {
 	}
 

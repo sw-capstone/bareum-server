@@ -289,7 +289,7 @@ class AnalysisStatusIntegrationTests {
 		finished.receive(id, UUID.randomUUID(),
 				new AnalysisFinishedSnapshot(id, AnalysisFinishedSnapshot.Status.PARTIAL_FAILED,
 						end, "CHECK_FAILED", "일부 검사 실패", observed,
-						new AnalysisFinishedSnapshot.Result(null, List.of(), json.createArrayNode())));
+						new AnalysisFinishedSnapshot.Result(null, List.of(), json.createArrayNode(), null)));
 		var status = body(pending);
 		assertEquals("PARTIAL_FAILED", status.required("status").asString());
 		assertTrue(status.required("canRetryAnalysis").asBoolean());
@@ -345,7 +345,7 @@ class AnalysisStatusIntegrationTests {
 				.toList();
 		return new AnalysisFinishedSnapshot(id, AnalysisFinishedSnapshot.Status.SUCCEEDED, start.plusSeconds(10), null,
 				null, observed,
-				new AnalysisFinishedSnapshot.Result(BigDecimal.valueOf(100), areas, json.createArrayNode()));
+				new AnalysisFinishedSnapshot.Result(BigDecimal.valueOf(100), areas, json.createArrayNode(), null));
 	}
 
 	private StepProgress succeeded(AnalysisStepCode code) {

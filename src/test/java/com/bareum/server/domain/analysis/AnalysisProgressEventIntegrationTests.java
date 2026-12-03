@@ -20,6 +20,8 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -282,6 +284,42 @@ class AnalysisProgressEventIntegrationTests {
 		assertEquals(1, reportCount());
 	}
 
+	@ParameterizedTest
+	@CsvSource({"10,8,2", "10,3,1", "0,0,0"})
+	void storesCoverageFromFinishedCallback(int total, int evaluated, int undetermined) throws Exception {
+		var event = finishedEvent("SUCCEEDED");
+		((ObjectNode)event.at("/snapshot/result")).putObject("validationCoverage")
+				.put("totalChecks", total)
+				.put("evaluatedChecks", evaluated)
+				.put("undeterminedChecks", undetermined);
+		assertEquals(204, post(event));
+		assertEquals(1, jdbcTemplate.queryForObject("""
+				select count(*) from report_analysis where id=? and total_checks=? and evaluated_checks=?
+				    and undetermined_checks=?
+				""", Integer.class, analysisId, total, evaluated, undetermined));
+	}
+
+	@Test
+	void invalidCoverageDoesNotConsumeEventAndExplicitNullCanBeRedelivered() throws Exception {
+		var event = finishedEvent("SUCCEEDED");
+		var result = (ObjectNode)event.at("/snapshot/result");
+		var coverage = result.putObject("validationCoverage").put("totalChecks", 10).put("evaluatedChecks", 8);
+		assertEquals(400, post(event));
+		coverage.put("undeterminedChecks", 3);
+		assertEquals(400, post(event));
+		coverage.put("undeterminedChecks", -1);
+		assertEquals(400, post(event));
+		coverage.put("undeterminedChecks", 1.5);
+		assertEquals(400, post(event));
+		assertEquals(0, receiptCount());
+		result.putNull("validationCoverage");
+		assertEquals(204, post(event));
+		assertEquals(1, jdbcTemplate.queryForObject("""
+				select count(*) from report_analysis where id=? and total_checks is null and evaluated_checks is null
+				    and undetermined_checks is null
+				""", Integer.class, analysisId));
+	}
+
 	@Test
 	void partialFailurePreservesAvailableResultsAndOriginalAiCompletionTime() throws Exception {
 		analysisDispatchRepository.accepted(claim(), END.plusSeconds(1), END.plusSeconds(300));
@@ -294,7 +332,8 @@ class AnalysisProgressEventIntegrationTests {
 		assertEquals(0, reportCount());
 		assertEquals(1, jdbcTemplate.queryForObject("""
 				select count(*) from report_analysis where id=? and total_score is null and failure_code='CHECK_FAILED'
-				  and ai_finished_at=?
+				  and ai_finished_at=? and total_checks is null
+				  and evaluated_checks is null and undetermined_checks is null
 				""", Integer.class, analysisId, java.sql.Timestamp.from(END)));
 	}
 
@@ -352,6 +391,10 @@ class AnalysisProgressEventIntegrationTests {
 	void cancelledSnapshotDiscardsResultsAndScore() throws Exception {
 		var event = finishedEvent("SUCCEEDED");
 		((ObjectNode)event.path("snapshot")).put("status", "CANCELLED");
+		((ObjectNode)event.at("/snapshot/result")).putObject("validationCoverage")
+				.put("totalChecks", 10)
+				.put("evaluatedChecks", 8)
+				.put("undeterminedChecks", 2);
 		assertEquals(204, post(event));
 		assertEquals("CANCELLED", analysisStatus());
 		assertEquals("CANCELLED", stepStatus("REPORT_GENERATION"));
@@ -359,6 +402,7 @@ class AnalysisProgressEventIntegrationTests {
 		assertEquals(0, reportCount());
 		assertEquals(1, jdbcTemplate.queryForObject("""
 				select count(*) from report_analysis where id=? and total_score is null and ai_issue_groups is null
+				  and total_checks is null and evaluated_checks is null and undetermined_checks is null
 				""", Integer.class, analysisId));
 	}
 

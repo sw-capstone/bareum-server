@@ -90,10 +90,10 @@ public class AnalysisFinishedEventService {
 	private void saveResult(ReportAnalysis analysis, AnalysisFinishedSnapshot snapshot) {
 		var result = snapshot.result();
 		if (result == null || snapshot.status() == AnalysisFinishedSnapshot.Status.CANCELLED) {
-			analysis.recordAiCompletion(snapshot.finishedAt(), null);
+			analysis.recordAiCompletion(snapshot.finishedAt(), null, null);
 			return;
 		}
-		analysis.recordAiCompletion(snapshot.finishedAt(), result.issueGroups());
+		analysis.recordAiCompletion(snapshot.finishedAt(), result.issueGroups(), result.validationCoverage());
 		if (result.totalScore() != null) {
 			analysis.recordScore(result.totalScore());
 		}
