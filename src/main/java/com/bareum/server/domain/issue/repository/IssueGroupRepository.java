@@ -27,16 +27,16 @@ public interface IssueGroupRepository extends Repository<IssueGroup, Long> {
 
 	@Query("""
 			select i from Issue i join fetch i.analysisAreaResult a
-			where i.issueGroup.id = :groupId and a.areaCode in :areas order by i.id
+			where i.issueGroup.id in :groupIds and a.areaCode in :areas order by i.id
 			""")
-	List<Issue> findIssues(long groupId, Set<AnalysisAreaCode> areas);
+	List<Issue> findIssues(List<Long> groupIds, Set<AnalysisAreaCode> areas);
 
 	@Query("""
 			select e from IssueEvidence e join e.issue i
-			where i.issueGroup.id = :groupId and i.analysisAreaResult.areaCode in :areas order by i.id, e.id
+			where i.issueGroup.id in :groupIds and i.analysisAreaResult.areaCode in :areas order by i.id, e.id
 			""")
-	List<IssueEvidence> findEvidence(long groupId, Set<AnalysisAreaCode> areas);
+	List<IssueEvidence> findEvidence(List<Long> groupIds, Set<AnalysisAreaCode> areas);
 
-	@Query("select s from IssueSuggestion s where s.issueGroup.id = :groupId")
-	Optional<IssueSuggestion> findSuggestion(long groupId);
+	@Query("select s from IssueSuggestion s where s.issueGroup.id in :groupIds")
+	List<IssueSuggestion> findSuggestions(List<Long> groupIds);
 }
