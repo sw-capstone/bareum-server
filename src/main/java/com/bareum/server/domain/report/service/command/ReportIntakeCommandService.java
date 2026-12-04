@@ -196,7 +196,8 @@ public class ReportIntakeCommandService {
 		var content = contents.save(ReportContent.create(request.getReport(), body));
 		request.getParseAttempt()
 				.complete(content, quality, mapper.valueToTree(body.getBody().warnings()), clock.instant());
-		request.complete(201, mapper.valueToTree(ReportUploadResponse.from(request.getParseAttempt())),
+		request.complete(201,
+				mapper.valueToTree(ReportUploadResponse.from(request.getParseAttempt(), request.getReservedFilename())),
 				clock.instant());
 		return result(request);
 	}

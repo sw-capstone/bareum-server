@@ -74,7 +74,7 @@
         },
         "responses": {
           "201": {
-            "description": "접수와 본문 저장 완료",
+            "description": "접수와 본문 저장 완료. 같은 사용자의 동명 파일은 확장자 앞에 순번을 붙여 filename에 반환한다.",
             "content": {
               "application/json": {
                 "schema": {

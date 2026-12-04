@@ -107,7 +107,7 @@ class ReportIntakeStorageIntegrationTests {
 		entities.persist(attempt);
 		var request = attachOriginal(persistOriginal(report));
 		request.attachAttempt(attempt);
-		request.complete(201, mapper.valueToTree(ReportUploadResponse.from(attempt)),
+		request.complete(201, mapper.valueToTree(ReportUploadResponse.from(attempt, "보고서.pdf")),
 				IntakeFixtures.NOW.plusSeconds(2));
 		entities.persist(request);
 		entities.flush();
