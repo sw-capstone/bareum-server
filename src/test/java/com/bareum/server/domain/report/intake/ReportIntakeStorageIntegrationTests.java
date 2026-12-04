@@ -158,10 +158,10 @@ class ReportIntakeStorageIntegrationTests {
 		var orphan = terminalRequest(member);
 		// Even a crash before cleanup scheduling must not lose the planned S3 key.
 		var planned = IntakeFixtures.request(member);
-		planned.assignSourceKey("reports/uncertain-upload.pdf");
+		planned.reserveSource("reports/uncertain-upload.pdf", "보고서.pdf");
 		planned.complete(500, mapper.createObjectNode(), IntakeFixtures.NOW.plusSeconds(1));
 		var collecting = IntakeFixtures.request(member);
-		collecting.assignSourceKey("reports/orphan.pdf");
+		collecting.reserveSource("reports/orphan.pdf", "보고서.pdf");
 		collecting.complete(500, mapper.createObjectNode(), IntakeFixtures.NOW.plusSeconds(1));
 		collecting.scheduleOrphanCleanup(IntakeFixtures.NOW.plusSeconds(2));
 		for (var request : new ReportIntakeRequest[] {expired, processing, orphan, planned, collecting}) {
@@ -247,7 +247,7 @@ class ReportIntakeStorageIntegrationTests {
 
 	private ReportIntakeRequest attachOriginal(ReportFile file) {
 		var request = IntakeFixtures.request(file.getReport().getMember());
-		request.assignSourceKey(file.getObjectKey());
+		request.reserveSource(file.getObjectKey(), file.getFilename());
 		request.recordUploadedSource(IntakeFixtures.source(file.getObjectKey()));
 		request.attachReport(file);
 		return request;

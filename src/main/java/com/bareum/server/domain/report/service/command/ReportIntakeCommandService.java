@@ -3,6 +3,7 @@ package com.bareum.server.domain.report.service.command;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -58,7 +59,7 @@ public class ReportIntakeCommandService {
 	private final ReportIntakeProperties intakeProperties;
 	private final JsonMapper mapper = JsonMapper.builder().build();
 
-	public Reservation reserve(long memberId, UUID key, String fingerprint, String objectKey) {
+	public Reservation reserve(long memberId, UUID key, String fingerprint, String objectKey, String filename) {
 		// 사용자 행을 짧게 잠가 첫 요청의 동시 INSERT도 한 번만 수행한다.
 		var member = members.findByIdForUpdate(memberId)
 				.filter(m -> m.getStatus() == MemberStatus.ACTIVE && m.getWithdrawnAt() == null)
@@ -69,15 +70,35 @@ public class ReportIntakeCommandService {
 			var request = existing.get();
 			request.requireMatchingFingerprint(fingerprint);
 			request.requireReplayable();
-			return new Reservation(request.getId(), request.getSourceObjectKey(), request.getProcessingDeadlineAt(),
+			return new Reservation(request.getId(), request.getSourceObjectKey(), request.getReservedFilename(),
+					request.getProcessingDeadlineAt(),
 					result(request));
 		}
 		var now = clock.instant();
 		var request =
 				ReportIntakeRequest.reserve(member, key, fingerprint, now, now.plus(properties.processingTimeout()));
-		request.assignSourceKey(objectKey);
+		String reservedFilename = availableFilename(filename, requests.findOccupiedFilenames(memberId));
+		request.reserveSource(objectKey, reservedFilename);
 		requests.save(request);
-		return new Reservation(request.getId(), objectKey, request.getProcessingDeadlineAt(), null);
+		return new Reservation(request.getId(), objectKey, reservedFilename, request.getProcessingDeadlineAt(), null);
+	}
+
+	private static String availableFilename(String filename, Set<String> occupied) {
+		if (!occupied.contains(filename)) {
+			return filename;
+		}
+		int dot = filename.lastIndexOf('.');
+		String stem = filename.substring(0, dot);
+		String extension = filename.substring(dot);
+		int stemLength = stem.codePointCount(0, stem.length());
+		for (int index = 1;; index++) {
+			String suffix = " (" + index + ")" + extension;
+			int kept = Math.min(stemLength, 255 - suffix.length());
+			String candidate = stem.substring(0, stem.offsetByCodePoints(0, kept)) + suffix;
+			if (!occupied.contains(candidate)) {
+				return candidate;
+			}
+		}
 	}
 
 	public void recordSource(long requestId, UploadedReportFile source) {
@@ -272,6 +293,7 @@ public class ReportIntakeCommandService {
 	public record Reservation(
 		long requestId,
 		String objectKey,
+		String filename,
 		Instant deadline,
 		ReportIntakeResult replay
 	) {
