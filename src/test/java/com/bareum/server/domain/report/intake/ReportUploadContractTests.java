@@ -124,7 +124,7 @@ class ReportUploadContractTests {
 	}
 
 	private static ReportUploadResponse response(ExtractionQuality quality, List<Warning> warnings) {
-		return new ReportUploadResponse(101L, 301L, 201L, ParseStatus.SUCCEEDED, quality, warnings);
+		return new ReportUploadResponse(101L, "report.pdf", 301L, 201L, ParseStatus.SUCCEEDED, quality, warnings);
 	}
 
 	/** 요청 바인딩과 응답 계약을 검증할 테스트 컨트롤러다. */

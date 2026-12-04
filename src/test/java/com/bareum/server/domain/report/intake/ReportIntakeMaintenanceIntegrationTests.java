@@ -221,7 +221,8 @@ class ReportIntakeMaintenanceIntegrationTests {
 	@Test
 	void recoversAnInterruptedUploadAndFindsItsUnrecordedVersionBeforeDeletion() {
 		var request =
-				commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, "reports/interrupted.pdf");
+				commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, "reports/interrupted.pdf",
+						"report.pdf");
 		advance(341);
 		maintenance.recoverInterruptedRequests();
 		assertEquals("FAILED", requestValue(request.requestId(), "status", String.class));
@@ -335,7 +336,8 @@ class ReportIntakeMaintenanceIntegrationTests {
 	void finalFailureDeletesOnlyFilesAlreadyStored(boolean converted) {
 		String originalKey = "reports/original.hwpx";
 		String convertedKey = "reports/converted.pdf";
-		var request = commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, originalKey);
+		var request =
+				commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, originalKey, "original.hwpx");
 		var source = new UploadedReportFile(FileFormat.HWPX, originalKey, "original.hwpx", 100L, IntakeFixtures.HASH,
 				"version-1", now.get());
 		commands.recordSource(request.requestId(), source);
@@ -376,7 +378,8 @@ class ReportIntakeMaintenanceIntegrationTests {
 	void interruptedConvertedUploadRetainsItsKeyAndCleansTheDiscoveredVersion() {
 		String originalKey = "reports/original.docx";
 		String convertedKey = "reports/converted.pdf";
-		var request = commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, originalKey);
+		var request =
+				commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, originalKey, "original.docx");
 		UploadedReportFile original = new UploadedReportFile(FileFormat.DOCX, originalKey, "original.docx", 100L,
 				IntakeFixtures.HASH, "original-version", now.get());
 		commands.recordSource(request.requestId(), original);
@@ -403,8 +406,10 @@ class ReportIntakeMaintenanceIntegrationTests {
 	/** 버전 조회 실패는 미완료로 남기고 다른 원본의 정리는 계속 진행하는지 검증한다. */
 	@Test
 	void lookupFailureKeepsTheOrphanPendingAndDoesNotPreventOtherSourcesFromBeingDeleted() {
-		var first = commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, "reports/first.pdf");
-		var second = commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, "reports/second.pdf");
+		var first = commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, "reports/first.pdf",
+				"report.pdf");
+		var second = commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, "reports/second.pdf",
+				"report.pdf");
 		advance(341);
 		maintenance.recoverInterruptedRequests();
 		advance(370);
@@ -423,7 +428,7 @@ class ReportIntakeMaintenanceIntegrationTests {
 	@Test
 	void failedAttemptWaitingForRetryCannotBeCancelledOrCollected() {
 		String key = "reports/retry-wait.pdf";
-		var request = commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, key);
+		var request = commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, key, "report.pdf");
 		var source = new UploadedReportFile(FileFormat.PDF, key, "report.pdf", 100L, IntakeFixtures.HASH, "version-1",
 				now.get());
 		commands.recordSource(request.requestId(), source);
@@ -440,7 +445,7 @@ class ReportIntakeMaintenanceIntegrationTests {
 	@Test
 	void interruptedCleanupWithSeveralVersionsKeepsTheUnrecordedKeyUntilAllVersionsAreDeleted() {
 		String key = "reports/several-versions.pdf";
-		var request = commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, key);
+		var request = commands.reserve(member.getId(), UUID.randomUUID(), IntakeFixtures.HASH, key, "report.pdf");
 		advance(341);
 		maintenance.recoverInterruptedRequests();
 		advance(370);

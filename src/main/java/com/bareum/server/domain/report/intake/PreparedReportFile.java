@@ -16,10 +16,18 @@ public final class PreparedReportFile {
 	private final String sha256;
 
 	PreparedReportFile(FileFormat format, byte[] bytes, String filename) {
+		this(format, bytes, filename, digest(bytes));
+	}
+
+	private PreparedReportFile(FileFormat format, byte[] bytes, String filename, String sha256) {
 		this.format = format;
 		this.bytes = bytes;
 		this.filename = filename;
-		this.sha256 = digest(bytes);
+		this.sha256 = sha256;
+	}
+
+	public PreparedReportFile withFilename(String name) {
+		return filename.equals(name) ? this : new PreparedReportFile(format, bytes, name, sha256);
 	}
 
 	public FileFormat format() {

@@ -71,11 +71,11 @@ class ReportIntakeRequestTests {
 	void requestBindsOnlyToItsOwnMemberAndOriginal() {
 		var member = IntakeFixtures.member();
 		var request = IntakeFixtures.request(member);
-		request.assignSourceKey("reports/planned.pdf");
+		request.reserveSource("reports/planned.pdf", "보고서.pdf");
 		var otherReport = IntakeFixtures.report(IntakeFixtures.member());
 		var otherSource = ReportFile.original(otherReport, IntakeFixtures.source("reports/planned.pdf"));
 		assertThrows(ReportException.class, () -> request.attachReport(otherSource));
-		assertThrows(ReportException.class, () -> request.assignSourceKey("reports/replacement.pdf"));
+		assertThrows(ReportException.class, () -> request.reserveSource("reports/replacement.pdf", "보고서.pdf"));
 		assertNull(request.getReport());
 	}
 
@@ -85,7 +85,7 @@ class ReportIntakeRequestTests {
 		var source = IntakeFixtures.source("reports/planned.pdf");
 		var report = IntakeFixtures.report(member);
 		var request = IntakeFixtures.request(member);
-		request.assignSourceKey(source.objectKey());
+		request.reserveSource(source.objectKey(), source.originalFilename());
 		request.recordUploadedSource(source);
 		request.attachReport(ReportFile.original(report, source));
 		var attempt = ReportParseAttempt.request(report);
@@ -108,7 +108,7 @@ class ReportIntakeRequestTests {
 		var request = IntakeFixtures.request(member);
 		var report = IntakeFixtures.report(member);
 		var source = IntakeFixtures.source("reports/source.pdf");
-		request.assignSourceKey(source.objectKey());
+		request.reserveSource(source.objectKey(), source.originalFilename());
 		request.recordUploadedSource(source);
 		request.attachReport(ReportFile.original(report, source));
 		assertSame(report, request.getReport());
@@ -123,7 +123,7 @@ class ReportIntakeRequestTests {
 	@Test
 	void orphanCleanupRetainsTheObjectUntilDeletionCanSafelyFinish() {
 		ReportIntakeRequest request = IntakeFixtures.request(IntakeFixtures.member());
-		request.assignSourceKey("reports/orphan.pdf");
+		request.reserveSource("reports/orphan.pdf", "보고서.pdf");
 		assertThrows(ReportException.class, () -> request.scheduleOrphanCleanup(IntakeFixtures.NOW));
 		request.complete(500, mapper.createObjectNode(), IntakeFixtures.NOW);
 		request.scheduleOrphanCleanup(IntakeFixtures.NOW.plusSeconds(10));

@@ -6,6 +6,7 @@
   "additionalProperties": false,
   "required": [
     "reportId",
+    "filename",
     "contentId",
     "parseAttemptId",
     "parseStatus",
@@ -17,6 +18,12 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 9223372036854775807
+    },
+    "filename": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "description": "접수 시 사용자별 중복을 구분해 확정한 원본 파일명"
     },
     "contentId": {
       "type": "integer",

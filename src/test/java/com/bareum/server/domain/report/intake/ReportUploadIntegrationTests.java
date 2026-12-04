@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterAll;
@@ -59,7 +60,7 @@ import tools.jackson.databind.json.JsonMapper;
 	properties = {
 		"auth.login.allowed-origins=https://web.example.invalid",
 		"report.upload.bucket=fixture-bucket", "report.upload.parser-token=fixture-token",
-		"report.upload.parser-timeout-seconds=2"
+		"report.upload.parser-timeout-seconds=2", "report.intake.max-concurrent-requests=2"
 	})
 class ReportUploadIntegrationTests {
 	private static final UploadParserFixture API = new UploadParserFixture();
@@ -77,6 +78,8 @@ class ReportUploadIntegrationTests {
 	private JdbcTemplate jdbc;
 	@Autowired
 	private ReportUploadService uploads;
+	@Autowired
+	private ReportIntakeLimiter limiter;
 	@Autowired
 	private PlatformTransactionManager transactionManager;
 	@MockitoBean
@@ -172,6 +175,58 @@ class ReportUploadIntegrationTests {
 		verifyNoInteractions(reportPdfConverter);
 		var changed = upload(key, "RESULT", "report.pdf", PDF, 1, token);
 		assertEquals(409, changed.statusCode());
+	}
+
+	@Test
+	void concurrentNewUploadsReserveNamesBeforeStorageAndReplayTheAssignedFilename() throws Exception {
+		var enteredStorage = new CountDownLatch(1);
+		var releaseStorage = new CountDownLatch(1);
+		doAnswer(i -> {
+			PreparedReportFile file = i.getArgument(1);
+			if (file.filename().equals("report.pdf")) {
+				enteredStorage.countDown();
+				assertTrue(releaseStorage.await(10, TimeUnit.SECONDS));
+			}
+			return new UploadedReportFile(file.format(), i.getArgument(0), file.filename(), file.sizeBytes(),
+					file.sha256(), "version-fixture", Instant.now());
+		}).when(sources).upload(anyString(), any());
+		var first = CompletableFuture.supplyAsync(() -> uploads.upload(member.getId(), UUID.randomUUID(),
+				ReportType.PLAN, new MockMultipartFile("file", "report.pdf", "application/pdf", PDF)));
+		try {
+			assertTrue(enteredStorage.await(10, TimeUnit.SECONDS));
+			var key = UUID.randomUUID();
+			var differentPdf = "%PDF-1.7 second".getBytes(StandardCharsets.US_ASCII);
+			var second = upload(key, "PLAN", "report.pdf", differentPdf, 1, token);
+			assertEquals(201, second.statusCode(), second.body());
+			var result = json(second);
+			assertEquals("report (1).pdf", result.get("filename").asString());
+			assertEquals("report (1).pdf", jdbc.queryForObject(
+					"SELECT filename FROM report_file WHERE report_id=?", String.class,
+					result.get("reportId").asLong()));
+			assertEquals(result, json(upload(key, "PLAN", "report.pdf", differentPdf, 1, token)));
+			verify(sources).upload(anyString(), argThat(file -> file.filename().equals("report (1).pdf")));
+		} finally {
+			releaseStorage.countDown();
+			assertEquals("report.pdf", first.get(10, TimeUnit.SECONDS).body().get("filename").asString());
+		}
+		assertEquals(2, API.calls.get());
+	}
+
+	@Test
+	void failedDuplicateReleasesItsSuffixAndExpiredReplayDoesNotReleaseSuccessfulNames() throws Exception {
+		var first = upload(UUID.randomUUID(), "PLAN", "report.pdf", PDF, 1, token);
+		assertEquals(201, first.statusCode(), first.body());
+		jdbc.update("DELETE FROM report_intake_request WHERE member_id=?", member.getId());
+		API.error = PdfParseErrorCode.PDF_CORRUPTED;
+		UUID failedKey = UUID.randomUUID();
+		var failed = upload(failedKey, "PLAN", "report.pdf", PDF, 1, token);
+		assertEquals(422, failed.statusCode());
+		API.error = null;
+		assertEquals(json(failed), json(upload(failedKey, "PLAN", "report.pdf", PDF, 1, token)));
+		var next = upload(UUID.randomUUID(), "PLAN", "report.pdf", PDF, 1, token);
+		assertEquals("report (1).pdf", json(next).get("filename").asString());
+		var third = upload(UUID.randomUUID(), "PLAN", "report.pdf", PDF, 1, token);
+		assertEquals("report (2).pdf", json(third).get("filename").asString());
 	}
 
 	@ParameterizedTest
@@ -513,6 +568,7 @@ class ReportUploadIntegrationTests {
 		API.hold = true;
 		UUID runningKey = UUID.randomUUID();
 		UUID rejectedKey = UUID.randomUUID();
+		assertTrue(limiter.tryAcquire());
 		var running = CompletableFuture.supplyAsync(() -> {
 			try {
 				return upload(runningKey, "PLAN", "report.pdf", PDF, 1, token);
@@ -537,6 +593,7 @@ class ReportUploadIntegrationTests {
 			verify(sources, times(2)).upload(anyString(), any());
 		} finally {
 			API.release.countDown();
+			limiter.release();
 			running.get(5, TimeUnit.SECONDS);
 		}
 		assertEquals(201, running.get().statusCode());
