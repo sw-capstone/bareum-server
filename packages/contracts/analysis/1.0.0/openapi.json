@@ -754,6 +754,172 @@
             }
           }
         }
+      },
+      "AnalysisReportResponse": {
+        "type": "object",
+        "required": [
+          "analysisId",
+          "status",
+          "report",
+          "failure"
+        ],
+        "properties": {
+          "analysisId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "status": {
+            "enum": [
+              "PENDING",
+              "PROCESSING",
+              "SUCCEEDED",
+              "FAILED"
+            ],
+            "description": "REPORT_GENERATION 단계의 상태"
+          },
+          "report": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CompletedReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GenerationFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "status": {
+                "enum": [
+                  "PENDING",
+                  "PROCESSING"
+                ]
+              },
+              "report": {
+                "type": "null"
+              },
+              "failure": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "SUCCEEDED"
+              },
+              "report": {
+                "type": "object"
+              },
+              "failure": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "FAILED"
+              },
+              "report": {
+                "type": "null"
+              },
+              "failure": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "GenerationFailure": {
+        "type": "object",
+        "required": [
+          "code",
+          "reason"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "CompletedReport": {
+        "type": "object",
+        "required": [
+          "resultReportId",
+          "summary",
+          "totalScore",
+          "areaResults",
+          "validationCoverage",
+          "issueGroups",
+          "analyzedAt",
+          "generatedAt",
+          "rulesetVersion",
+          "promptVersion"
+        ],
+        "properties": {
+          "resultReportId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "종합 점수와 이슈 묶음 수로 작성한 임시 요약. AI 서술형 요약 확정 후 변경 예정."
+          },
+          "totalScore": {
+            "type": "number",
+            "minimum": 0
+          },
+          "areaResults": {
+            "$ref": "#/components/schemas/AnalysisResultResponse/properties/areaResults"
+          },
+          "validationCoverage": {
+            "$ref": "#/components/schemas/AnalysisResultResponse/properties/validationCoverage"
+          },
+          "issueGroups": {
+            "type": "array",
+            "description": "분석 당시 문서 순서로 정렬한 이슈 카드 상세 목록",
+            "items": {
+              "$ref": "#/components/schemas/IssueGroupDetailResponse"
+            }
+          },
+          "analyzedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "AI 검사가 끝난 시각"
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "서버가 결과 리포트를 생성한 시각"
+          },
+          "rulesetVersion": {
+            "type": "string"
+          },
+          "promptVersion": {
+            "type": "string"
+          }
+        }
       }
     }
   },
@@ -1163,6 +1329,169 @@
           },
           "409": {
             "description": "분석 결과 없음 (ANALYSIS-0025), 상세 정보 없음 (ISSUE-0012) 또는 원문 조회 불가 (ISSUE-0013)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analyses/{analysisId}/report": {
+      "get": {
+        "operationId": "getAnalysisReport",
+        "summary": "ANALYSIS-007 결과 리포트 조회",
+        "description": "분석 결과 화면과 내 분석 기록에서 같은 분석의 리포트를 조회한다. 생성 대기와 진행 중에는 상태를, 생성 실패 시에는 저장된 오류를, 생성 완료 시에는 리포트 본문을 반환한다.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysisId",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "리포트 생성 단계의 상태와 해당 상태의 결과",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisReportResponse"
+                },
+                "examples": {
+                  "PENDING": {
+                    "value": {
+                      "analysisId": 12,
+                      "status": "PENDING",
+                      "report": null,
+                      "failure": null
+                    }
+                  },
+                  "PROCESSING": {
+                    "value": {
+                      "analysisId": 12,
+                      "status": "PROCESSING",
+                      "report": null,
+                      "failure": null
+                    }
+                  },
+                  "SUCCEEDED": {
+                    "value": {
+                      "analysisId": 12,
+                      "status": "SUCCEEDED",
+                      "report": {
+                        "resultReportId": 24,
+                        "summary": "종합 점수 100.00점, 지적 묶음 0건.",
+                        "totalScore": 100,
+                        "areaResults": [
+                          {
+                            "areaCode": "STRUCTURE",
+                            "status": "SUCCEEDED",
+                            "deductionScore": 0,
+                            "failureCode": null,
+                            "failureReason": null
+                          },
+                          {
+                            "areaCode": "REGULATION",
+                            "status": "SUCCEEDED",
+                            "deductionScore": 0,
+                            "failureCode": null,
+                            "failureReason": null
+                          },
+                          {
+                            "areaCode": "EXPRESSION",
+                            "status": "SUCCEEDED",
+                            "deductionScore": 0,
+                            "failureCode": null,
+                            "failureReason": null
+                          },
+                          {
+                            "areaCode": "CONSISTENCY",
+                            "status": "SUCCEEDED",
+                            "deductionScore": 0,
+                            "failureCode": null,
+                            "failureReason": null
+                          }
+                        ],
+                        "validationCoverage": {
+                          "totalChecks": 10,
+                          "evaluatedChecks": 8,
+                          "undeterminedChecks": 2,
+                          "coverageRate": 80
+                        },
+                        "issueGroups": [],
+                        "analyzedAt": "2026-12-03T05:30:00Z",
+                        "generatedAt": "2026-12-03T05:31:00Z",
+                        "rulesetVersion": "rules-1",
+                        "promptVersion": "prompt-1"
+                      },
+                      "failure": null
+                    }
+                  },
+                  "FAILED": {
+                    "value": {
+                      "analysisId": 12,
+                      "status": "FAILED",
+                      "report": null,
+                      "failure": {
+                        "code": "REPORT_GENERATION_FAILED",
+                        "reason": "결과 리포트를 저장하지 못했습니다."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "분석 ID 형식 오류",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 실패",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "본인이 조회할 수 있는 분석이 없음 (ANALYSIS-0014)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "리포트 생성 생략 또는 취소 (ANALYSIS-0026), 저장된 카드 상세 또는 원문 조회 불가",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "분석 단계 누락 (ANALYSIS-0023)",
             "content": {
               "application/problem+json": {
                 "schema": {

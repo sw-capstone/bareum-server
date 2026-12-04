@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.context.request.async.DeferredResult;
 
 import com.bareum.server.domain.analysis.dto.request.AnalysisStartRequest;
+import com.bareum.server.domain.analysis.dto.response.AnalysisReportResponse;
 import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse;
 import com.bareum.server.domain.analysis.dto.response.AnalysisStartResponse;
 import com.bareum.server.domain.analysis.dto.response.AnalysisStatusResponse;
@@ -127,6 +128,38 @@ public interface AnalysisControllerDocs {
 		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
 			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
 	AnalysisResultResponse result(
+		@Positive @PathVariable long analysisId,
+		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
+	);
+
+	@Operation(operationId = "getAnalysisReport",
+		summary = "결과 리포트 조회",
+		description = "ANALYSIS-007. 리포트 생성 단계의 상태를 조회합니다. 성공하면 리포트 본문을, 생성 실패 시 저장된 사유를 반환합니다.")
+	@GetMapping(value = "/{analysisId}/report", produces = MediaType.APPLICATION_JSON_VALUE)
+	@ApiResponse(responseCode = "200",
+		description = "생성 대기, 생성 중, 완료 또는 생성 실패",
+		content = @Content(schema = @Schema(implementation = AnalysisReportResponse.class)))
+	@ApiResponse(responseCode = "400",
+		description = "분석 ID 형식 오류",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/BadRequestProblemDetail")))
+	@ApiResponse(responseCode = "401",
+		description = "인증 실패",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "404",
+		description = "본인이 조회할 수 있는 분석이 없음",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "409",
+		description = "리포트 생성 생략 또는 취소 (ANALYSIS-0026), 저장된 카드 상세 또는 원문 조회 불가",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "500",
+		description = "분석 단계 누락 (ANALYSIS-0023)",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	AnalysisReportResponse report(
 		@Positive @PathVariable long analysisId,
 		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
 	);
