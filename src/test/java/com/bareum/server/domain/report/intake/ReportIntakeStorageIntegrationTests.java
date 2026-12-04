@@ -42,6 +42,24 @@ class ReportIntakeStorageIntegrationTests {
 	private final JsonMapper mapper = JsonMapper.builder().build();
 
 	@Test
+	void filenameReservationsAreScopedToTheMemberAndFitUnicodeFilenamesAtTheLimit() {
+		var first = persistMember();
+		var other = persistMember();
+		String stem = "📄".repeat(251);
+		String filename = stem + ".PDF";
+		assertEquals(filename, reserveFilename(first, filename));
+		assertEquals(filename, reserveFilename(other, filename));
+		String suffixed = "📄".repeat(247) + " (1).PDF";
+		assertEquals(suffixed, reserveFilename(first, suffixed));
+		assertEquals("📄".repeat(247) + " (2).PDF", reserveFilename(first, filename));
+	}
+
+	private String reserveFilename(Member owner, String filename) {
+		return commands.reserve(owner.getId(), UUID.randomUUID(), IntakeFixtures.HASH,
+				"reports/" + UUID.randomUUID() + ".pdf", filename).filename();
+	}
+
+	@Test
 	void requestKeysAreUniquePerMemberButCanBeUsedByDifferentMembers() {
 		Member first = persistMember();
 		Member second = persistMember();
