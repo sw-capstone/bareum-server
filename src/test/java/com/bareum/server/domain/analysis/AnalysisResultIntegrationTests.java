@@ -770,9 +770,143 @@ class AnalysisResultIntegrationTests {
 				new AnalysisFinishedSnapshot.Result(success ? BigDecimal.valueOf(100) : null, areas, groups, null));
 	}
 
+	@Test
+	void opensGeneratedReportFromResultLinkWithTheSameCardsInDocumentOrder() throws Exception {
+		useExampleBody("pdf");
+		var examples = detailedCards();
+		var reversed = json.createArrayNode().add(examples.get(1)).add(examples.get(0));
+		var snapshot = snapshotWithCards(reversed, AnalysisFinishedSnapshot.Status.SUCCEEDED);
+		String path = "/api/v1/analyses/" + id + "/report";
+		assertReportWaiting(path, "PENDING");
+		finished.receive(id, UUID.randomUUID(), snapshot);
+		assertReportWaiting(path, "PROCESSING");
+		generation.generateNext();
+
+		var aggregate = result();
+		var href = aggregate.at("/reportGeneration/href").asString();
+		var response = get(href, token);
+		assertEquals(200, response.statusCode(), response.body());
+		var envelope = json.readTree(response.body());
+		assertEquals(id, envelope.required("analysisId").asLong());
+		assertEquals("SUCCEEDED", envelope.required("status").asString());
+		assertTrue(envelope.required("failure").isNull());
+		var body = envelope.required("report");
+		assertEquals(aggregate.at("/reportGeneration/resultReportId"), body.required("resultReportId"));
+		assertEquals("종합 점수 100.00점, 지적 묶음 2건.", body.required("summary").asString());
+		assertEquals(aggregate.required("totalScore"), body.required("totalScore"));
+		assertEquals(aggregate.required("areaResults"), body.required("areaResults"));
+		assertTrue(body.required("validationCoverage").isNull());
+		assertEquals("rules", body.required("rulesetVersion").asString());
+		assertEquals("prompt", body.required("promptVersion").asString());
+		assertEquals(
+				jdbc.queryForObject("select ai_finished_at from report_analysis where id=?", java.sql.Timestamp.class,
+						id).toInstant(),
+				Instant.parse(body.required("analyzedAt").asString()));
+		assertEquals(
+				jdbc.queryForObject("select generated_at from analysis_result_report where report_analysis_id=?",
+						java.sql.Timestamp.class, id).toInstant(),
+				Instant.parse(body.required("generatedAt").asString()));
+
+		var groups = body.required("issueGroups");
+		assertEquals(2, groups.size());
+		var listed = cards().required("issueGroups");
+		for (int i = 0; i < groups.size(); i++) {
+			assertEquals(detail(listed.get(i)), groups.get(i));
+		}
+		assertEquals(examples.at("/0/suggestion"), groups.at("/0/suggestion"));
+		assertEquals("교육을 실시했다.", groups.at("/0/originalText").asString());
+		assertEquals(examples.at("/1/issues/1/reason"), groups.at("/1/issues/1/reason"));
+		assertEquals(json.createArrayNode(), groups.at("/1/issues/1/evidences"));
+		assertEquals(envelope, json.readTree(get(href, token).body()));
+	}
+
+	private void assertReportWaiting(String path, String status) throws Exception {
+		var response = get(path, token);
+		assertEquals(200, response.statusCode(), response.body());
+		var body = json.readTree(response.body());
+		assertEquals(id, body.required("analysisId").asLong());
+		assertEquals(status, body.required("status").asString());
+		assertTrue(body.required("report").isNull());
+		assertTrue(body.required("failure").isNull());
+	}
+
+	@Test
+	void completedReportIncludesCoverageAndEmptyIssueList() throws Exception {
+		var snapshot = snapshotWithCards(json.createArrayNode(), AnalysisFinishedSnapshot.Status.SUCCEEDED);
+		var checks = snapshot.result();
+		finished.receive(id, UUID.randomUUID(),
+				new AnalysisFinishedSnapshot(id, snapshot.status(), snapshot.finishedAt(),
+						null, null, snapshot.steps(),
+						new AnalysisFinishedSnapshot.Result(checks.totalScore(), checks.areaResults(),
+								checks.issueGroups(), new ValidationCoverage(3, 2, 1))));
+		generation.generateNext();
+		var aggregate = result();
+		var response = get(aggregate.at("/reportGeneration/href").asString(), token);
+		assertEquals(200, response.statusCode(), response.body());
+		var body = json.readTree(response.body()).required("report");
+		assertEquals(aggregate.required("validationCoverage"), body.required("validationCoverage"));
+		assertEquals(66.67, body.at("/validationCoverage/coverageRate").asDouble());
+		assertEquals(json.createArrayNode(), body.required("issueGroups"));
+	}
+
+	@Test
+	void reportsStoredGenerationFailureWhileKeepingAnalysisResultsAvailable() throws Exception {
+		storeResult("REPORT_GENERATION_FAILED", "[]");
+		jdbc.update(
+				"""
+						update report_analysis_step set status='FAILED',failure_code='REPORT_GENERATION_FAILED',failure_reason='저장 실패'
+						where report_analysis_id=? and step_code='REPORT_GENERATION'
+						""",
+				id);
+		var response = get("/api/v1/analyses/" + id + "/report", token);
+		assertEquals(200, response.statusCode(), response.body());
+		var body = json.readTree(response.body());
+		assertEquals("FAILED", body.required("status").asString());
+		assertTrue(body.required("report").isNull());
+		assertEquals("REPORT_GENERATION_FAILED", body.at("/failure/code").asString());
+		assertEquals("저장 실패", body.at("/failure/reason").asString());
+		assertEquals("REPORT_GENERATION_FAILED", result().required("status").asString());
+	}
+
+	@ParameterizedTest
+	@CsvSource({"PARTIAL_FAILED,SKIPPED", "FAILED,SKIPPED", "CANCELLED,CANCELLED"})
+	void reportCannotBeOpenedWhenGenerationWasSkippedOrCancelled(String analysis, String step) throws Exception {
+		storeResult(analysis, "[]");
+		jdbc.update(
+				"update report_analysis_step set status=? where step_code='REPORT_GENERATION' and report_analysis_id=?",
+				step, id);
+		var response = get("/api/v1/analyses/" + id + "/report", token);
+		assertEquals(409, response.statusCode(), response.body());
+		assertEquals("ANALYSIS-0026", json.readTree(response.body()).required("code").asString());
+	}
+
+	@Test
+	void checksReportAccessBeforeRevealingGenerationStatus() throws Exception {
+		String path = "/api/v1/analyses/" + id + "/report";
+		assertEquals(401, get(path, null).statusCode());
+		assertEquals(400, get("/api/v1/analyses/0/report", token).statusCode());
+		assertEquals(404, get("/api/v1/analyses/" + Long.MAX_VALUE + "/report", token).statusCode());
+		var other = createMember();
+		try {
+			assertEquals(404, get(path, tokenFor(other)).statusCode());
+		} finally {
+			deleteMember(other.getId());
+		}
+		finished.receive(id, UUID.randomUUID(),
+				snapshotWithCards(json.createArrayNode(), AnalysisFinishedSnapshot.Status.SUCCEEDED));
+		generation.generateNext();
+		assertEquals(200, get(path, token).statusCode());
+		jdbc.update("update report_analysis set deleted_at=now() where id=?", id);
+		assertEquals(404, get(path, token).statusCode());
+		jdbc.update("update report_analysis set deleted_at=null where id=?", id);
+		jdbc.update("update report set deleted_at=now() where id=?", report);
+		assertEquals(404, get(path, token).statusCode());
+	}
+
 	@ParameterizedTest
 	@ValueSource(
-		strings = {"/analyses/{analysisId}/result", "/analyses/{analysisId}/issue-groups", "/issue-groups/{groupId}"})
+		strings = {"/analyses/{analysisId}/result", "/analyses/{analysisId}/report",
+			"/analyses/{analysisId}/issue-groups", "/issue-groups/{groupId}"})
 	void servedOperationMatchesPublishedContract(String path) throws Exception {
 		var pointer = path.replace("/", "~1") + "/get";
 		var contract = json.readTree(Files.readString(Path.of("packages/contracts/analysis/1.0.0/openapi.json")))

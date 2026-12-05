@@ -1,6 +1,7 @@
 package com.bareum.server.domain.issue.service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
@@ -29,7 +30,10 @@ final class SnapshotCards {
 		EnumSet<IssueSeverity> severities,
 		EnumSet<AnalysisAreaCode> areas
 	) {
-		int order() {
+		static final Comparator<Draft> DOCUMENT_ORDER =
+				Comparator.comparingInt(Draft::order).thenComparingInt(Draft::index);
+
+		private int order() {
 			return target == null ? -1 : target.order();
 		}
 

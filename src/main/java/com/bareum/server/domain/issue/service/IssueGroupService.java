@@ -1,6 +1,5 @@
 package com.bareum.server.domain.issue.service;
 
-import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
@@ -50,8 +49,7 @@ public class IssueGroupService {
 				.forEach(group -> ids.put(group.getSourceIndex(), group.getId()));
 		return new IssueGroupListResponse(analysisId, cards.stream()
 				.filter(card -> !card.severities().isEmpty())
-				.sorted(Comparator.comparingInt(SnapshotCards.Draft::order)
-						.thenComparingInt(SnapshotCards.Draft::index))
+				.sorted(SnapshotCards.Draft.DOCUMENT_ORDER)
 				.map(card -> {
 					var id = ids.get(card.index());
 					if (id == null) {
