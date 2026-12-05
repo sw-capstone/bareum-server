@@ -280,7 +280,7 @@ class EmailLoginIntegrationTests {
 		assertEquals(member.getId().longValue(), json(me).path("memberId").asLong());
 		assertEquals(email, json(me).path("email").asString());
 		assertEquals("사용자", json(me).path("name").asString());
-		assertEquals(3, json(me).size());
+		assertEquals(4, json(me).size());
 		assertEquals("no-store", me.headers().firstValue("Cache-Control").orElseThrow());
 		problem(
 				request("GET", "/api/v1/auth/me", null, "Cookie", "bareum_refresh=" + refresh),
