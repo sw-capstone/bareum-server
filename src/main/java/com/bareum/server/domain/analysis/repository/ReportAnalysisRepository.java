@@ -16,11 +16,20 @@ import jakarta.persistence.LockModeType;
 public interface ReportAnalysisRepository extends Repository<ReportAnalysis, Long> {
 	ReportAnalysis save(ReportAnalysis analysis);
 
-	@Query("""
-			select a.id as analysisId, a.content.report.id as reportId, a.deletedAt as deletedAt
-			from ReportAnalysis a where a.requestKey = :requestKey
-			""")
+	@Query(value = """
+			select a.id as "analysisId", c.report_id as "reportId", a.deleted_at as "deletedAt",
+			       req.retry_source_id as "retrySourceId"
+			from analysis_request req join report_analysis a on a.id = req.analysis_id
+			join report_content c on c.id = a.content_id where req.request_key = :requestKey
+			""", nativeQuery = true)
 	Optional<PreviousRequest> findPreviousRequest(UUID requestKey);
+
+	@Modifying
+	@Query(value = """
+			insert into analysis_request (request_key, retry_source_id, analysis_id)
+			values (:requestKey, :sourceId, :resultId) on conflict (request_key) do nothing
+			""", nativeQuery = true)
+	int recordRequest(UUID requestKey, Long sourceId, long resultId);
 
 	@Query("""
 			select count(a) > 0 from ReportAnalysis a
@@ -69,6 +78,7 @@ public interface ReportAnalysisRepository extends Repository<ReportAnalysis, Lon
 	int recordProgressEventIfNew(long analysisId, UUID eventId);
 
 	interface PreviousRequest {
+		Long getRetrySourceId();
 		long getAnalysisId();
 		long getReportId();
 		Instant getDeletedAt();

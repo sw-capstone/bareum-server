@@ -29,6 +29,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 
@@ -67,6 +68,40 @@ public interface AnalysisControllerDocs {
 	ResponseEntity<AnalysisStartResponse> start(
 		@Valid @RequestBody AnalysisStartRequest request,
 		@RequestHeader("Idempotency-Key") UUID requestKey,
+		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
+	);
+
+	@Operation(operationId = "retryAnalysis",
+		summary = "분석 재시도",
+		description = "ANALYSIS-005. 검사 실패 시 전체 검사를 새 분석으로 접수하고, 리포트 생성 실패 시 같은 분석에서 리포트 생성만 재개합니다.")
+	@PostMapping(value = "/{analysisId}/retry", produces = MediaType.APPLICATION_JSON_VALUE)
+	@ApiResponse(responseCode = "202",
+		description = "접수 완료 또는 동일 요청 재전송",
+		content = @Content(schema = @Schema(implementation = AnalysisStartResponse.class)))
+	@ApiResponse(responseCode = "400",
+		description = "분석 식별자 또는 요청 키 오류",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/BadRequestProblemDetail")))
+	@ApiResponse(responseCode = "401",
+		description = "인증 실패",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "404",
+		description = "분석이 없거나 접근할 수 없음",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "409",
+		description = "재시도 불가 상태, 요청 키 충돌, 진행 중인 분석 또는 동일 본문의 성공 분석 존재",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "503",
+		description = "전체 재검사에 필요한 실행 버전 미설정",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	ResponseEntity<AnalysisStartResponse> retry(
+		@Positive @PathVariable long analysisId,
+		@Parameter(schema = @Schema(type = "string", format = "uuid")) @Pattern(
+			regexp = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}") @RequestHeader("Idempotency-Key") String requestKey,
 		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
 	);
 

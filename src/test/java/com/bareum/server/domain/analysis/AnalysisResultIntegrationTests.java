@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -818,6 +819,72 @@ class AnalysisResultIntegrationTests {
 		assertEquals(examples.at("/1/issues/1/reason"), groups.at("/1/issues/1/reason"));
 		assertEquals(json.createArrayNode(), groups.at("/1/issues/1/evidences"));
 		assertEquals(envelope, json.readTree(get(href, token).body()));
+	}
+
+	@Test
+	void retryRegeneratesOnlyTheReportAndKeepsResultsAndVersions() throws Exception {
+		useExampleBody("pdf");
+		finished.receive(id, UUID.randomUUID(),
+				snapshotWithCards(detailedCards(), AnalysisFinishedSnapshot.Status.SUCCEEDED));
+		var before = result();
+		var firstCard = detail(cards().required("issueGroups").get(0));
+		var aiFinishedAt = jdbc
+				.queryForObject("select ai_finished_at from report_analysis where id=?", java.sql.Timestamp.class, id)
+				.toInstant();
+		jdbc.update("""
+				update report_analysis set status='REPORT_GENERATION_FAILED', failure_code='SAVE_FAILED',
+					failure_reason='저장 실패', finished_at=now() where id=?
+				""", id);
+		jdbc.update(
+				"""
+						update report_analysis_step set status='FAILED', retry_count=1, failure_code='SAVE_FAILED',
+							failure_reason='저장 실패', finished_at=now() where report_analysis_id=? and step_code='REPORT_GENERATION'
+						""",
+				id);
+
+		var request =
+				HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/analyses/" + id + "/retry"))
+						.header("Authorization", "Bearer " + token)
+						.header("Idempotency-Key", UUID.randomUUID().toString())
+						.POST(HttpRequest.BodyPublishers.noBody())
+						.build();
+		var a = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+		var b = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+		for (var pending : List.of(a, b)) {
+			var response = pending.get(10, TimeUnit.SECONDS);
+			assertEquals(202, response.statusCode(), response.body());
+			assertEquals(id, json.readTree(response.body()).required("analysisId").asLong());
+		}
+		var reportPath = "/api/v1/analyses/" + id + "/report";
+		assertReportWaiting(reportPath, "PROCESSING");
+		var processing = result();
+		assertEquals("PROCESSING", processing.required("status").asString());
+		assertTrue(processing.required("failureCode").isNull());
+		assertEquals(1,
+				jdbc.queryForObject(
+						"""
+								select count(*) from report_analysis_step where report_analysis_id=? and step_code='REPORT_GENERATION'
+								and status='PROCESSING' and finished_at is null and failure_reason is null and failure_code is null and retry_count=0
+								""",
+						Integer.class, id));
+		assertEquals(1,
+				jdbc.queryForObject("select count(*) from report_analysis where content_id=?", Integer.class, content));
+		assertEquals(0,
+				jdbc.queryForObject("select count(*) from analysis_dispatch where analysis_id=?", Integer.class, id));
+		generation.generateNext();
+		var response = get(reportPath, token);
+		assertEquals(200, response.statusCode(), response.body());
+		var envelope = json.readTree(response.body());
+		assertEquals("SUCCEEDED", envelope.required("status").asString());
+		var body = envelope.required("report");
+		assertEquals(before.required("areaResults"), body.required("areaResults"));
+		assertEquals(before.required("totalScore"), body.required("totalScore"));
+		assertEquals(firstCard, body.at("/issueGroups/0"));
+		assertEquals(aiFinishedAt, Instant.parse(body.required("analyzedAt").asString()));
+		assertEquals("rules", body.required("rulesetVersion").asString());
+		assertEquals("prompt", body.required("promptVersion").asString());
+		assertEquals(202, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+		assertEquals(envelope, json.readTree(get(reportPath, token).body()));
 	}
 
 	private void assertReportWaiting(String path, String status) throws Exception {

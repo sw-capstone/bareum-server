@@ -2,6 +2,7 @@ package com.bareum.server.domain.analysis.generation;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 import org.springframework.context.ApplicationEventPublisher;
@@ -76,7 +77,8 @@ public class AnalysisReportGenerationJob {
 			reportAnalysisStepRepository
 					.findActiveReportStep(attempt.getAnalysisId(), AnalysisStepCode.REPORT_GENERATION)
 					.filter(step -> step.getStatus() == AnalysisStepStatus.PROCESSING
-							&& step.getRetryCount() == attempt.getRetryCount())
+							&& step.getRetryCount() == attempt.getRetryCount()
+							&& Objects.equals(step.getGenerationRequestKey(), attempt.getGenerationRequestKey()))
 					.ifPresent(step -> {
 						operation.accept(step);
 						step.getReportAnalysis().advanceProgressVersion();

@@ -171,6 +171,18 @@ public class ReportAnalysis extends BaseTimeEntity {
 		progressVersion++;
 	}
 
+	void reopenReportGeneration() {
+		if (status != AnalysisStatus.REPORT_GENERATION_FAILED || totalScore == null || aiFinishedAt == null
+				|| aiIssueGroups == null) {
+			throw new AnalysisException(AnalysisErrorCode.ANALYSIS_RETRY_UNAVAILABLE);
+		}
+		status = AnalysisStatus.PROCESSING;
+		finishedAt = null;
+		failureCode = null;
+		failureReason = null;
+		advanceProgressVersion();
+	}
+
 	void requireScoreForReportGeneration() {
 		requireProcessing();
 		if (totalScore == null) {

@@ -2,6 +2,7 @@ package com.bareum.server.domain.analysis.repository;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
@@ -46,7 +47,8 @@ public interface ReportAnalysisStepRepository extends Repository<ReportAnalysisS
 	List<ReportAnalysisStep> findActiveSteps(long analysisId);
 
 	@Query("""
-			select a.id as analysisId, s.retryCount as retryCount from ReportAnalysisStep s join s.reportAnalysis a
+			select a.id as analysisId, s.retryCount as retryCount, s.generationRequestKey as generationRequestKey
+			from ReportAnalysisStep s join s.reportAnalysis a
 			where s.stepCode = REPORT_GENERATION and s.status = PROCESSING and a.status = PROCESSING
 			  and a.aiFinishedAt is not null and a.deletedAt is null
 			  and a.content.report.deletedAt is null and a.content.report.intakeCancelledAt is null
@@ -57,6 +59,7 @@ public interface ReportAnalysisStepRepository extends Repository<ReportAnalysisS
 	interface GenerationAttempt {
 		long getAnalysisId();
 		int getRetryCount();
+		UUID getGenerationRequestKey();
 	}
 
 	@Query("""
