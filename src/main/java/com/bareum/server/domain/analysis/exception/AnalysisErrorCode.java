@@ -36,7 +36,8 @@ public enum AnalysisErrorCode implements BaseErrorCode {
 	ANALYSIS_STEPS_INCOMPLETE(HttpStatus.INTERNAL_SERVER_ERROR, "ANALYSIS-0023", "분석 단계가 누락됐습니다."),
 	ANALYSIS_DISPATCH_MISSING(HttpStatus.INTERNAL_SERVER_ERROR, "ANALYSIS-0024", "분석 진행 확인을 예약할 전송 작업이 없습니다."),
 	ANALYSIS_RESULT_UNAVAILABLE(HttpStatus.CONFLICT, "ANALYSIS-0025", "조회할 수 있는 분석 결과가 없습니다."),
-	REPORT_GENERATION_UNAVAILABLE(HttpStatus.CONFLICT, "ANALYSIS-0026", "리포트 생성이 생략되거나 취소됐습니다.");
+	REPORT_GENERATION_UNAVAILABLE(HttpStatus.CONFLICT, "ANALYSIS-0026", "리포트 생성이 생략되거나 취소됐습니다."),
+	ANALYSIS_RETRY_UNAVAILABLE(HttpStatus.CONFLICT, "ANALYSIS-0027", "현재 상태에서는 분석을 재시도할 수 없습니다.");
 
 	private final HttpStatus httpStatus;
 	private final String code;

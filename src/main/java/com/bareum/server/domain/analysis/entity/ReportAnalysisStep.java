@@ -2,6 +2,7 @@ package com.bareum.server.domain.analysis.entity;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.UUID;
 
 import org.hibernate.annotations.ColumnDefault;
 
@@ -65,6 +66,9 @@ public class ReportAnalysisStep extends BaseTimeEntity {
 	@Column(name = "retry_count", nullable = false)
 	@ColumnDefault("0")
 	private int retryCount;
+
+	@Column(name = "generation_request_key")
+	private UUID generationRequestKey;
 
 	@ManyToOne(fetch = FetchType.LAZY, optional = false)
 	@JoinColumn(name = "report_analysis_id", nullable = false)
@@ -141,6 +145,20 @@ public class ReportAnalysisStep extends BaseTimeEntity {
 		finish(AnalysisStepStatus.FAILED, finishedAt);
 		this.failureCode = failureCode;
 		this.failureReason = failureReason;
+	}
+
+	public void reopenReportGeneration(UUID requestKey, Instant now) {
+		if (stepCode != AnalysisStepCode.REPORT_GENERATION || status != AnalysisStepStatus.FAILED) {
+			throw new AnalysisException(AnalysisErrorCode.ANALYSIS_RETRY_UNAVAILABLE);
+		}
+		reportAnalysis.reopenReportGeneration();
+		generationRequestKey = requestKey;
+		retryCount = 0;
+		startedAt = finishedAt != null && now.isBefore(finishedAt) ? finishedAt : now;
+		finishedAt = null;
+		failureCode = null;
+		failureReason = null;
+		status = AnalysisStepStatus.PROCESSING;
 	}
 
 	/** 첫 리포트 생성 시도가 일시 오류로 끝났을 때 같은 단계에서 재시도한다. */
