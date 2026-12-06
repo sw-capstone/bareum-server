@@ -71,6 +71,32 @@ public interface AnalysisControllerDocs {
 		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
 	);
 
+	@Operation(operationId = "cancelAnalysis",
+		summary = "분석 취소",
+		description = "ANALYSIS-004. 리포트 생성 중인 경우를 포함하여 대기 또는 진행 중인 분석을 취소하고 해당 실행의 결과를 폐기합니다.")
+	@PostMapping("/{analysisId}/cancel")
+	@ApiResponse(responseCode = "204", description = "취소 완료 또는 이미 취소된 분석", content = @Content)
+	@ApiResponse(responseCode = "400",
+		description = "분석 식별자 오류",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/BadRequestProblemDetail")))
+	@ApiResponse(responseCode = "401",
+		description = "인증 실패",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "404",
+		description = "분석이 없거나 접근할 수 없음",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "409",
+		description = "이미 성공 또는 실패로 종료된 분석 (ANALYSIS-0004)",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	ResponseEntity<Void> cancel(
+		@Positive @PathVariable long analysisId,
+		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
+	);
+
 	@Operation(operationId = "retryAnalysis",
 		summary = "분석 재시도",
 		description = "ANALYSIS-005. 검사 실패 시 전체 검사를 새 분석으로 접수하고, 리포트 생성 실패 시 같은 분석에서 리포트 생성만 재개합니다.")
