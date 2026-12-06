@@ -46,6 +46,12 @@ public class AnalysisController implements AnalysisControllerDocs {
 	}
 
 	@Override
+	public ResponseEntity<AnalysisStartResponse> retry(long analysisId, String requestKey, LoginPrincipal principal) {
+		long resultId = starts.retry(principal.memberId(), analysisId, UUID.fromString(requestKey));
+		return ResponseEntity.accepted().body(new AnalysisStartResponse(resultId));
+	}
+
+	@Override
 	public DeferredResult<ResponseEntity<AnalysisStatusResponse>>
 			status(long analysisId, Long afterVersion, LoginPrincipal principal) {
 		return statuses.get(principal.memberId(), analysisId, afterVersion);
