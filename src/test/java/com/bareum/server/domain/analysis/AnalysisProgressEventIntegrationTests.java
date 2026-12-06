@@ -1,6 +1,8 @@
 package com.bareum.server.domain.analysis;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.reset;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -13,6 +15,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -26,12 +29,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import com.bareum.server.domain.analysis.dto.request.AnalysisProgressEventRequest;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
 import com.bareum.server.domain.analysis.generation.AnalysisReportGenerationJob;
 import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository;
+import com.bareum.server.domain.analysis.repository.ReportAnalysisStepRepository;
+import com.bareum.server.domain.analysis.service.command.AnalysisStartService;
 
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -52,6 +58,10 @@ class AnalysisProgressEventIntegrationTests {
 	private JsonMapper jsonMapper;
 	@Autowired
 	private AnalysisReportGenerationJob analysisReportGenerationJob;
+	@Autowired
+	private AnalysisStartService starts;
+	@MockitoSpyBean
+	private ReportAnalysisStepRepository steps;
 	@LocalServerPort
 	private int port;
 	private final HttpClient httpClient = HttpClient.newHttpClient();
@@ -409,6 +419,7 @@ class AnalysisProgressEventIntegrationTests {
 	@Test
 	void reportStorageIsRetriedOnceWithoutLosingTheCommittedAiResults() throws Exception {
 		assertEquals(204, post(finishedEvent("SUCCEEDED")));
+		var initialAttempt = steps.findNextReportGeneration().orElseThrow();
 		var trigger = "fail_test_report_" + analysisId;
 		jdbcTemplate.execute("""
 				create function %s() returns trigger language plpgsql as $$
@@ -437,9 +448,28 @@ class AnalysisProgressEventIntegrationTests {
 			assertEquals(204, post(finishedEvent("SUCCEEDED")));
 			analysisReportGenerationJob.generateNext();
 			assertEquals("REPORT_GENERATION_FAILED", analysisStatus());
+
+			var key = UUID.randomUUID();
+			assertEquals(analysisId, starts.retry(memberId, analysisId, key));
+			// 두 요청 모두 첫 시도(retry_count=0)인 경우에도 이전 워커가 현재 요청을 실패 처리할 수 없다.
+			doReturn(Optional.of(initialAttempt)).when(steps).findNextReportGeneration();
+			analysisReportGenerationJob.generateNext();
+			reset(steps);
+			assertEquals(0, steps.findNextReportGeneration().orElseThrow().getRetryCount());
+			analysisReportGenerationJob.generateNext();
+			assertEquals("PROCESSING", analysisStatus());
+			analysisReportGenerationJob.generateNext();
+			assertEquals("REPORT_GENERATION_FAILED", analysisStatus());
+			assertEquals(analysisId, starts.retry(memberId, analysisId, key));
+			assertEquals("REPORT_GENERATION_FAILED", analysisStatus());
+			assertEquals(analysisId, starts.retry(memberId, analysisId, UUID.randomUUID()));
 		} finally {
 			jdbcTemplate.execute("drop function " + trigger + "() cascade");
 		}
+		analysisReportGenerationJob.generateNext();
+		assertEquals("SUCCEEDED", analysisStatus());
+		assertEquals(1, reportCount());
+		assertEquals(4, areaCount());
 	}
 
 	private int areaCount() {

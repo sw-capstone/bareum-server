@@ -189,18 +189,29 @@ class AnalysisStartIntegrationTests {
 				jdbc.queryForObject("select next_action from analysis_dispatch where analysis_id=?", String.class, id));
 	}
 
-	@Test
-	void publishedContractMatchesTheStartEndpoint() throws Exception {
+	@ParameterizedTest
+	@ValueSource(strings = {"/analyses", "/analyses/{analysisId}/retry"})
+	void publishedContractMatchesTheRegistrationEndpoint(String path) throws Exception {
+		String pointer = path.replace("/", "~1") + "/post";
 		var contract = json.readTree(Files.readString(Path.of("packages/contracts/analysis/1.0.0/openapi.json")))
-				.at("/paths/~1analyses/post");
+				.at("/paths/" + pointer);
 		var api = http.send(HttpRequest.newBuilder(uri("/v3/api-docs")).GET().build(),
 				HttpResponse.BodyHandlers.ofString());
 		assertEquals(200, api.statusCode());
-		var operation = json.readTree(api.body()).at("/paths/~1api~1v1~1analyses/post");
+		var operation = json.readTree(api.body()).at("/paths/~1api~1v1" + pointer);
 		assertEquals(contract.required("operationId"), operation.required("operationId"));
-		assertEquals(contract.at("/parameters/0/name"), operation.at("/parameters/0/name"));
-		assertEquals(contract.at("/parameters/0/required"), operation.at("/parameters/0/required"));
-		assertEquals(contract.at("/parameters/0/schema/format"), operation.at("/parameters/0/schema/format"));
+		assertEquals(contract.has("requestBody"), operation.has("requestBody"));
+		for (var expected : contract.required("parameters")) {
+			var actual = operation.required("parameters")
+					.values()
+					.stream()
+					.filter(parameter -> parameter.required("name").equals(expected.required("name")))
+					.findFirst()
+					.orElseThrow();
+			assertEquals(expected.required("in"), actual.required("in"));
+			assertEquals(expected.required("required"), actual.required("required"));
+			assertEquals(expected.at("/schema/format"), actual.at("/schema/format"));
+		}
 		assertEquals(contract.required("responses").propertyNames(), operation.required("responses").propertyNames());
 		assertEquals("#/components/schemas/AnalysisStartResponse",
 				operation.at("/responses/202/content/application~1json/schema/$ref").asString());
@@ -222,6 +233,118 @@ class AnalysisStartIntegrationTests {
 	void rejectsUnconfiguredExecutionVersions(String version) {
 		assertThrows(AnalysisException.class, () -> new AnalysisExecutionVersions(version, "test").requireConfigured());
 		assertThrows(AnalysisException.class, () -> new AnalysisExecutionVersions("test", version).requireConfigured());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"FAILED", "PARTIAL_FAILED"})
+	void retryStartsAllChecksFromFrozenInputAndReplaysAfterCompletion(String failure) throws Exception {
+		var owner = account();
+		long report = readyReport(owner);
+		var startKey = UUID.randomUUID();
+		long source = acceptedId(post(owner, report, startKey));
+		markFailed(source, failure);
+		assertConflict(retry(owner, source, startKey), "ANALYSIS-0016");
+
+		var key = UUID.randomUUID();
+		var first = sendRetry(owner.token(), source, key.toString());
+		var second = sendRetry(owner.token(), source, key.toString());
+		long result = acceptedId(first.get(10, TimeUnit.SECONDS));
+		assertEquals(result, acceptedId(second.get(10, TimeUnit.SECONDS)));
+		assertNotEquals(source, result);
+		assertEquals(1,
+				jdbc.queryForObject(
+						"""
+								select count(*) from report_analysis old join report_analysis fresh on old.content_id=fresh.content_id
+								where old.id=? and fresh.id=? and old.status=? and old.ruleset_version='old'
+								  and old.ai_issue_groups is not null and old.failure_code='CHECK_FAILED'
+								  and fresh.status='PENDING' and fresh.ruleset_version='test-rules' and fresh.prompt_version='test-prompt'
+								""",
+						Integer.class, source, result, failure));
+		assertEquals(7,
+				jdbc.queryForObject(
+						"select count(*) from report_analysis_step where report_analysis_id=? and status='PENDING'",
+						Integer.class, result));
+		assertEquals(List.of(result),
+				jdbc.queryForList("select analysis_id from analysis_dispatch where analysis_id in (?,?)",
+						Long.class, source, result));
+		assertConflict(post(owner, report, key), "ANALYSIS-0016");
+		assertConflict(retry(owner, result, key), "ANALYSIS-0016");
+		assertConflict(retry(owner, source, UUID.randomUUID()), "ANALYSIS-0017");
+		jdbc.update("update report_analysis set status='SUCCEEDED' where id=?", result);
+		assertEquals(result, acceptedId(retry(owner, source, key)));
+		assertConflict(retry(owner, source, UUID.randomUUID()), "ANALYSIS-0019");
+	}
+
+	@Test
+	void retryAndStartShareOneActiveSlot() throws Exception {
+		var owner = account();
+		long source = acceptedId(post(owner, readyReport(owner), UUID.randomUUID()));
+		markFailed(source, "FAILED");
+		long other = readyReport(owner);
+		var a = sendRetry(owner.token(), source, UUID.randomUUID().toString());
+		var b = send(owner.token(), Long.toString(other), UUID.randomUUID().toString());
+		var responses = List.of(a.get(10, TimeUnit.SECONDS), b.get(10, TimeUnit.SECONDS));
+		assertEquals(List.of(202, 409), responses.stream().map(HttpResponse::statusCode).sorted().toList());
+		assertConflict(responses.stream().filter(r -> r.statusCode() == 409).findFirst().orElseThrow(),
+				"ANALYSIS-0017");
+	}
+
+	@Test
+	void retryRejectsInaccessibleTargetsInvalidArgumentsAndCancelledAnalyses() throws Exception {
+		var owner = account();
+		long source = acceptedId(post(owner, readyReport(owner), UUID.randomUUID()));
+		var key = UUID.randomUUID();
+		assertEquals(401, sendRetry(null, source, key.toString()).get().statusCode());
+		assertEquals(400, sendRetry(owner.token(), source, null).get().statusCode());
+		assertEquals(400, sendRetry(owner.token(), source, "invalid").get().statusCode());
+		assertEquals(400, sendRetry(owner.token(), source, "1-1-1-1-1").get().statusCode());
+		assertEquals(400, retry(owner, 0, key).statusCode());
+		assertEquals(404, retry(owner, Long.MAX_VALUE, key).statusCode());
+		assertEquals(404, retry(account(), source, key).statusCode());
+		jdbc.update("update report_analysis set status='CANCELLED' where id=?", source);
+		assertConflict(retry(owner, source, key), "ANALYSIS-0027");
+		jdbc.update("update report_analysis set deleted_at=now() where id=?", source);
+		assertEquals(404, retry(owner, source, key).statusCode());
+	}
+
+	@Test
+	void failedRetryRegistrationPreservesSourceAndDoesNotConsumeKey() throws Exception {
+		var owner = account();
+		long source = acceptedId(post(owner, readyReport(owner), UUID.randomUUID()));
+		markFailed(source, "PARTIAL_FAILED");
+		var key = UUID.randomUUID();
+		doThrow(new IllegalStateException("dispatch write failed")).when(dispatches).enqueue(anyLong());
+		assertEquals(500, retry(owner, source, key).statusCode());
+		assertEquals("PARTIAL_FAILED",
+				jdbc.queryForObject("select status from report_analysis where id=?", String.class, source));
+		assertEquals(0,
+				jdbc.queryForObject("select count(*) from analysis_request where request_key=?", Integer.class, key));
+		reset(dispatches);
+		assertNotEquals(source, acceptedId(retry(owner, source, key)));
+	}
+
+	private void markFailed(long id, String status) {
+		jdbc.update("""
+				update report_analysis set status=?, failure_code='CHECK_FAILED', ai_finished_at=now(),
+				       ai_issue_groups='[]', ruleset_version='old', prompt_version='old' where id=?
+				""", status, id);
+		jdbc.update("delete from analysis_dispatch where analysis_id=?", id);
+	}
+
+	private HttpResponse<String> retry(Account owner, long source, UUID key) throws Exception {
+		return sendRetry(owner.token(), source, key.toString()).get(10, TimeUnit.SECONDS);
+	}
+
+	private CompletableFuture<HttpResponse<String>> sendRetry(String token, long source, String key) {
+		var request = HttpRequest.newBuilder(uri("/api/v1/analyses/" + source + "/retry"));
+		if (token != null) {
+			request.header("Authorization", "Bearer " + token);
+		}
+		if (key != null) {
+			request.header("Idempotency-Key", key);
+		}
+		return http.sendAsync(request.POST(HttpRequest.BodyPublishers.noBody()).build(),
+				HttpResponse.BodyHandlers.ofString());
 	}
 
 	private record Account(
