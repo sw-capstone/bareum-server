@@ -71,8 +71,7 @@ public class AnalysisStartService {
 	@Transactional
 	public long retry(long memberId, long analysisId, UUID requestKey) {
 		lockActiveMember(memberId);
-		var source = reportAnalysisRepository.findOwnedForUpdate(memberId, analysisId)
-				.filter(ReportAnalysis::isVisible)
+		var source = reportAnalysisRepository.findVisibleOwnedForUpdate(memberId, analysisId)
 				.orElseThrow(() -> new AnalysisException(AnalysisErrorCode.ANALYSIS_NOT_FOUND));
 		var content = source.getContent();
 		long reportId = content.getReport().getId();
