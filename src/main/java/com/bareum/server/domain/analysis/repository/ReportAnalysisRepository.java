@@ -51,6 +51,14 @@ public interface ReportAnalysisRepository extends Repository<ReportAnalysis, Lon
 			""")
 	Optional<ReportAnalysis> findOwnedForUpdate(long memberId, long analysisId);
 
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("""
+			select a from ReportAnalysis a join a.content c join c.report r
+			where a.id = :analysisId and r.member.id = :memberId and a.deletedAt is null
+			  and r.deletedAt is null and r.intakeCancelledAt is null
+			""")
+	Optional<ReportAnalysis> findVisibleOwnedForUpdate(long memberId, long analysisId);
+
 	@Query("""
 			select a as analysis, upload.id as reportId, result.id as resultReportId
 			from ReportAnalysis a join a.content c join c.report upload

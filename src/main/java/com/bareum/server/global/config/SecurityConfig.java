@@ -78,6 +78,7 @@ public class SecurityConfig {
 										"/api/v1/reports",
 										"/api/v1/analyses",
 										"/api/v1/analyses/*/retry",
+										"/api/v1/analyses/*/cancel",
 										"/api/v1/reports/*/source",
 										"/api/v1/auth/login/email",
 										"/api/v1/auth/signup",

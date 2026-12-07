@@ -11,6 +11,7 @@ import com.bareum.server.domain.analysis.dto.response.AnalysisReportResponse;
 import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse;
 import com.bareum.server.domain.analysis.dto.response.AnalysisStartResponse;
 import com.bareum.server.domain.analysis.dto.response.AnalysisStatusResponse;
+import com.bareum.server.domain.analysis.service.command.AnalysisRecordCommandService;
 import com.bareum.server.domain.analysis.service.command.AnalysisStartService;
 import com.bareum.server.domain.analysis.service.query.AnalysisResultService;
 import com.bareum.server.domain.analysis.service.query.AnalysisStatusService;
@@ -22,6 +23,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class AnalysisController implements AnalysisControllerDocs {
 	private final AnalysisStartService starts;
+	private final AnalysisRecordCommandService records;
 	private final AnalysisStatusService statuses;
 	private final AnalysisResultService results;
 
@@ -43,6 +45,12 @@ public class AnalysisController implements AnalysisControllerDocs {
 	) {
 		long id = starts.start(principal.memberId(), request.reportId(), requestKey);
 		return ResponseEntity.accepted().body(new AnalysisStartResponse(id));
+	}
+
+	@Override
+	public ResponseEntity<Void> cancel(long analysisId, LoginPrincipal principal) {
+		records.cancel(principal.memberId(), analysisId);
+		return ResponseEntity.noContent().build();
 	}
 
 	@Override

@@ -190,7 +190,7 @@ class AnalysisStartIntegrationTests {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = {"/analyses", "/analyses/{analysisId}/retry"})
+	@ValueSource(strings = {"/analyses", "/analyses/{analysisId}/retry", "/analyses/{analysisId}/cancel"})
 	void publishedContractMatchesTheRegistrationEndpoint(String path) throws Exception {
 		String pointer = path.replace("/", "~1") + "/post";
 		var contract = json.readTree(Files.readString(Path.of("packages/contracts/analysis/1.0.0/openapi.json")))
@@ -213,6 +213,11 @@ class AnalysisStartIntegrationTests {
 			assertEquals(expected.at("/schema/format"), actual.at("/schema/format"));
 		}
 		assertEquals(contract.required("responses").propertyNames(), operation.required("responses").propertyNames());
+		if (path.endsWith("/cancel")) {
+			assertEquals(1, operation.required("parameters").size());
+			assertFalse(operation.required("responses").required("204").has("content"));
+			return;
+		}
 		assertEquals("#/components/schemas/AnalysisStartResponse",
 				operation.at("/responses/202/content/application~1json/schema/$ref").asString());
 	}
@@ -321,6 +326,38 @@ class AnalysisStartIntegrationTests {
 				jdbc.queryForObject("select count(*) from analysis_request where request_key=?", Integer.class, key));
 		reset(dispatches);
 		assertNotEquals(source, acceptedId(retry(owner, source, key)));
+	}
+
+	@Test
+	void cancellingAnActiveRetryPreservesThePreviousRunAndAllowsAnotherStart() throws Exception {
+		var owner = account();
+		long report = readyReport(owner);
+		long previous = acceptedId(post(owner, report, UUID.randomUUID()));
+		markFailed(previous, "PARTIAL_FAILED");
+		long active = acceptedId(retry(owner, previous, UUID.randomUUID()));
+		jdbc.update("update report_analysis set status='PROCESSING', started_at=now() where id=?", active);
+		jdbc.update("""
+				update report_analysis_step set status='PROCESSING', started_at=now()+interval '5 seconds'
+				where report_analysis_id=? and step_code='STRUCTURE'
+				""", active);
+		var request = HttpRequest.newBuilder(uri("/api/v1/analyses/" + active + "/cancel"))
+				.header("Authorization", "Bearer " + owner.token())
+				.POST(HttpRequest.BodyPublishers.noBody())
+				.build();
+		var a = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+		var b = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+		assertEquals(204, a.get(10, TimeUnit.SECONDS).statusCode());
+		assertEquals(204, b.get(10, TimeUnit.SECONDS).statusCode());
+		assertEquals(1, jdbc.queryForObject("""
+				select count(*) from report_analysis a join report_analysis_step s on s.report_analysis_id=a.id
+				where a.id=? and a.status='CANCELLED' and a.progress_version=1 and s.step_code='STRUCTURE'
+				and s.status='CANCELLED' and s.finished_at >= s.started_at and s.finished_at=a.finished_at
+				""", Integer.class, active));
+		assertEquals(1, jdbc.queryForObject("""
+				select count(*) from report_analysis where id=? and status='PARTIAL_FAILED'
+				and ai_issue_groups is not null and failure_code='CHECK_FAILED'
+				""", Integer.class, previous));
+		assertNotEquals(active, acceptedId(post(owner, report, UUID.randomUUID())));
 	}
 
 	private void markFailed(long id, String status) {

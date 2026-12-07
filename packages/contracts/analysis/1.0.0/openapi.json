@@ -1616,6 +1616,70 @@
           }
         }
       }
+    },
+    "/analyses/{analysisId}/cancel": {
+      "post": {
+        "operationId": "cancelAnalysis",
+        "summary": "ANALYSIS-004 분석 취소",
+        "description": "리포트 최초 생성과 다시 생성을 포함해 PENDING 또는 PROCESSING 실행을 취소한다. 해당 실행의 결과를 폐기하고 업로드한 보고서와 입력 본문, 문서 유형은 보존한다. 이미 CANCELLED인 실행에 다시 요청해도 성공한다.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysisId",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "취소 완료 또는 이미 취소된 실행"
+          },
+          "400": {
+            "description": "분석 식별자 오류",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 실패",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "본인이 조회할 수 있는 분석이 없음",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "이미 성공 또는 실패로 종료된 실행 (ANALYSIS-0004)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

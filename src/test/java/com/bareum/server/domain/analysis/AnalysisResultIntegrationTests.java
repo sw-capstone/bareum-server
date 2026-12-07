@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
@@ -38,6 +39,7 @@ import com.bareum.server.domain.analysis.progress.AnalysisFinishedSnapshot;
 import com.bareum.server.domain.analysis.progress.StepProgress;
 import com.bareum.server.domain.analysis.repository.AnalysisDispatchRepository;
 import com.bareum.server.domain.analysis.service.command.AnalysisFinishedEventService;
+import com.bareum.server.domain.analysis.service.command.AnalysisProgressEventService;
 import com.bareum.server.domain.analysis.service.command.AnalysisStatusRecoveryService;
 import com.bareum.server.domain.auth.service.EmailLoginCredentialService.ValidatedMember;
 import com.bareum.server.domain.auth.service.LoginSessionService;
@@ -59,6 +61,8 @@ class AnalysisResultIntegrationTests {
 	private LoginSessionService sessions;
 	@Autowired
 	private AnalysisFinishedEventService finished;
+	@Autowired
+	private AnalysisProgressEventService progress;
 	@Autowired
 	private AnalysisDispatchRepository dispatch;
 	@Autowired
@@ -115,6 +119,140 @@ class AnalysisResultIntegrationTests {
 		jdbc.update("delete from report_content where id=?", content);
 		jdbc.update("delete from report where id=?", report);
 		deleteMember(owner);
+	}
+
+	@Test
+	void cancellationStopsQueuedDispatchAndIgnoresLateAiEvents() throws Exception {
+		dispatch.enqueue(id);
+		var now = Instant.now();
+		var job = dispatch.claim(now.plusSeconds(1), now.plusSeconds(10)).orElseThrow();
+		var statusPath = "/api/v1/analyses/" + id + "/status";
+		var poll = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + statusPath + "?afterVersion=0"))
+				.header("Authorization", "Bearer " + token)
+				.GET()
+				.build();
+		var waiting = http.sendAsync(poll, HttpResponse.BodyHandlers.ofString());
+
+		var first = cancel(id, token);
+		assertEquals(204, first.statusCode(), first.body());
+		assertEquals("", first.body());
+		assertEquals(204, cancel(id, token).statusCode());
+		assertTrue(dispatch.submission(job).isEmpty());
+		dispatch.accepted(job, now, now.plusSeconds(20));
+		progress.receive(id, UUID.randomUUID(), new StepProgress(AnalysisStepCode.STRUCTURE,
+				AnalysisStepStatus.PROCESSING, now, null, null, null));
+		finished.receive(id, UUID.randomUUID(),
+				snapshotWithCards(json.createArrayNode(), AnalysisFinishedSnapshot.Status.SUCCEEDED));
+
+		var status = json.readTree(waiting.get(5, TimeUnit.SECONDS).body());
+		assertEquals("CANCELLED", status.required("status").asString());
+		assertEquals(1, status.required("version").asLong());
+		assertEquals(7, status.required("steps").size());
+		assertTrue(status.required("steps")
+				.values()
+				.stream()
+				.allMatch(step -> "CANCELLED".equals(step.required("status").asString())));
+		assertEquals(status, json.readTree(get(statusPath, token).body()));
+		assertEquals(0,
+				jdbc.queryForObject("select count(*) from analysis_dispatch where analysis_id=?", Integer.class, id));
+		assertEquals(0, jdbc.queryForObject(
+				"select count(*) from report_analysis_area_result where report_analysis_id=?", Integer.class, id));
+		assertEquals(409, get(resultPath(id), token).statusCode());
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	void cancellingFirstOrRetriedReportGenerationDiscardsItsResults(boolean retry) throws Exception {
+		useExampleBody("pdf");
+		var snapshot = snapshotWithCards(detailedCards(), AnalysisFinishedSnapshot.Status.SUCCEEDED);
+		finished.receive(id, UUID.randomUUID(), snapshot);
+		jdbc.update("update report_analysis set total_checks=2, evaluated_checks=1, undetermined_checks=1 where id=?",
+				id);
+		long group = cards().required("issueGroups").get(0).required("groupId").asLong();
+		if (retry) {
+			jdbc.update("update report_analysis set status='REPORT_GENERATION_FAILED', finished_at=now() where id=?",
+					id);
+			jdbc.update("""
+					update report_analysis_step set status='FAILED', finished_at=now()
+					where report_analysis_id=? and step_code='REPORT_GENERATION'
+					""", id);
+			var request =
+					HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/analyses/" + id + "/retry"))
+							.header("Authorization", "Bearer " + token)
+							.header("Idempotency-Key", UUID.randomUUID().toString())
+							.POST(HttpRequest.BodyPublishers.noBody())
+							.build();
+			assertEquals(202, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+		}
+		assertEquals(204, cancel(id, token).statusCode());
+		generation.generateNext();
+		finished.receive(id, UUID.randomUUID(), snapshot);
+		assertEquals(1, jdbc.queryForObject("""
+				select count(*) from report_analysis where id=? and status='CANCELLED' and finished_at is not null
+				and total_score is null and ai_issue_groups is null and total_checks is null
+				""", Integer.class, id));
+		for (var table : List.of("issue_group", "report_analysis_area_result", "analysis_result_report")) {
+			assertEquals(0, jdbc.queryForObject("select count(*) from " + table + " where report_analysis_id=?",
+					Integer.class, id));
+		}
+		assertEquals(6, jdbc.queryForObject("""
+				select count(*) from report_analysis_step where report_analysis_id=? and status='SUCCEEDED'
+				""", Integer.class, id));
+		assertEquals(404, get(detailPath(group), token).statusCode());
+		assertEquals(409, get(resultPath(id), token).statusCode());
+		assertEquals("ANALYSIS-0026",
+				json.readTree(get("/api/v1/analyses/" + id + "/report", token).body()).required("code").asString());
+	}
+
+	@Test
+	void reportCompletionAndCancellationCommitOnlyOneOutcome() throws Exception {
+		useExampleBody("pdf");
+		finished.receive(id, UUID.randomUUID(),
+				snapshotWithCards(json.createArrayNode(), AnalysisFinishedSnapshot.Status.SUCCEEDED));
+		var generating = CompletableFuture.runAsync(generation::generateNext);
+		var response = cancel(id, token);
+		generating.get(10, TimeUnit.SECONDS);
+		var path = "/api/v1/analyses/" + id + "/report";
+		if (response.statusCode() == 204) {
+			assertEquals(409, get(path, token).statusCode());
+			assertEquals(0, jdbc.queryForObject(
+					"select count(*) from analysis_result_report where report_analysis_id=?", Integer.class, id));
+		} else {
+			assertEquals(409, response.statusCode(), response.body());
+			assertEquals("ANALYSIS-0004", json.readTree(response.body()).required("code").asString());
+			assertEquals("SUCCEEDED", json.readTree(get(path, token).body()).required("status").asString());
+		}
+	}
+
+	@Test
+	void cancelChecksOwnershipVisibilityAndTerminalStatus() throws Exception {
+		assertEquals(401, cancel(id, null).statusCode());
+		assertEquals(400, cancel(0, token).statusCode());
+		assertEquals(404, cancel(Long.MAX_VALUE, token).statusCode());
+		var other = createMember();
+		try {
+			assertEquals(404, cancel(id, tokenFor(other)).statusCode());
+		} finally {
+			deleteMember(other.getId());
+		}
+		for (var state : List.of("SUCCEEDED", "FAILED", "PARTIAL_FAILED", "REPORT_GENERATION_FAILED")) {
+			jdbc.update("update report_analysis set status=? where id=?", state, id);
+			var response = cancel(id, token);
+			assertEquals(409, response.statusCode());
+			assertEquals("ANALYSIS-0004", json.readTree(response.body()).required("code").asString());
+		}
+		jdbc.update("update report_analysis set deleted_at=now() where id=?", id);
+		assertEquals(404, cancel(id, token).statusCode());
+	}
+
+	private HttpResponse<String> cancel(long analysisId, String bearer) throws Exception {
+		var request = HttpRequest
+				.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/analyses/" + analysisId + "/cancel"));
+		if (bearer != null) {
+			request.header("Authorization", "Bearer " + bearer);
+		}
+		return http.send(request.POST(HttpRequest.BodyPublishers.noBody()).build(),
+				HttpResponse.BodyHandlers.ofString());
 	}
 
 	@Test
