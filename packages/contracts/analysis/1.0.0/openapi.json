@@ -1340,7 +1340,7 @@
         }
       }
     },
-    "/analyses/{analysisId}/report": {
+    "/analyses/{analysisId}/result-report": {
       "get": {
         "operationId": "getAnalysisReport",
         "summary": "ANALYSIS-007 결과 리포트 조회",
