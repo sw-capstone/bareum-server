@@ -231,7 +231,7 @@ class AccountPasswordIntegrationTests {
 		assertTrue(worker.runOnce());
 		problem(call("POST", VERIFY, null, access), 429, "AUTH-0004");
 		assertEquals(400, call("POST", VERIFY + "/code", "{\"code\":\"bad\"}", access).statusCode());
-		assertEquals(400, call("PATCH", PATH, "{}", access).statusCode());
+		problem(call("PATCH", PATH, "{}", access), 400, "COMMON-0002");
 		assertEquals(0, members.findById(member.getId()).orElseThrow().getPasswordVersion());
 	}
 
@@ -242,6 +242,17 @@ class AccountPasswordIntegrationTests {
 			var operation = doc.path("paths").path(path).path(path.equals(PATH) ? "patch" : "post");
 			assertTrue(operation.path("security").get(0).has("bearerAuth"));
 		}
+		var badRequest = doc.path("paths")
+				.path(PATH)
+				.path("patch")
+				.path("responses")
+				.path("400")
+				.path("content")
+				.path("application/problem+json");
+		assertEquals("#/components/schemas/BadRequestProblemDetail", badRequest.path("schema").path("$ref").asString());
+		assertEquals("#/components/examples/ValidationFailed",
+				badRequest.path("examples").path("ValidationFailed").path("$ref").asString());
+		assertEquals("COMMON-0002", doc.at("/components/examples/ValidationFailed/value/code").asString());
 		var fields = doc.at("/components/schemas/PasswordChangeRequest/properties");
 		assertFalse(fields.has("email"));
 		assertFalse(fields.has("currentPassword"));

@@ -61,6 +61,11 @@ public interface AuthControllerDocs {
 		description = "이메일·현재 비밀번호 없이 본인 이메일의 PASSWORD_RESET 증명과 새 password를 전달합니다. 현재와 동일하면 400 AUTH-0031이며 입력을 바꿔 재시도할 수 있습니다. 성공하면 모든 기존 로그인을 무효화하고 인증 쿠키를 삭제합니다. 프론트는 로그인 정보를 지우고 완료 안내 후 3초 뒤 로그인으로 이동합니다. 증명 무효·만료·재사용 또는 Google 전용 계정은 400입니다. Bearer와 CSRF가 모두 없으면 403, 유효한 CSRF만 있으면 401입니다.",
 		security = @SecurityRequirement(name = "bearerAuth"))
 	@ApiResponse(responseCode = "204", description = "변경 완료. 본문 없음", content = @Content)
+	@ApiResponse(responseCode = "400",
+		description = "입력 형식 검증 실패(COMMON-0002), 인증 증명 오류, Google 전용 계정 또는 현재 비밀번호와 동일",
+		content = @Content(mediaType = "application/problem+json",
+			schema = @Schema(ref = "#/components/schemas/BadRequestProblemDetail"),
+			examples = @ExampleObject(name = "ValidationFailed", ref = "#/components/examples/ValidationFailed")))
 	ResponseEntity<Void>
 			changePassword(@Parameter(hidden = true) LoginPrincipal principal, PasswordChangeRequest request);
 
