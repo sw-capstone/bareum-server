@@ -44,8 +44,10 @@ class S3ReportSourceStoreTests {
 		byte[] bytes = format == FileFormat.PDF ? "%PDF-1.7\nwire-fixture".getBytes(StandardCharsets.US_ASCII)
 				: new byte[] {0x50, 0x4b, 0x03, 0x04};
 		String originalFilename = "보고서" + format.extension();
+		String assignedFilename = "보고서 (1)" + format.extension();
 		PreparedReportFile file = new ReportUploadValidator()
-				.prepare(new MockMultipartFile("file", originalFilename, "application/octet-stream", bytes));
+				.prepare(new MockMultipartFile("file", originalFilename, "application/octet-stream", bytes))
+				.withFilename(assignedFilename);
 		var received = new java.util.concurrent.atomic.AtomicReference<byte[]>();
 		var checksum = new java.util.concurrent.atomic.AtomicReference<String>();
 		var filename = new java.util.concurrent.atomic.AtomicReference<String>();
@@ -89,7 +91,7 @@ class S3ReportSourceStoreTests {
 			assertEquals(format.getMediaType(), mediaType.get());
 			assertEquals(format, uploaded.format());
 			assertEquals(Base64.getEncoder().encodeToString(HexFormat.of().parseHex(file.sha256())), checksum.get());
-			assertEquals(originalFilename,
+			assertEquals(assignedFilename,
 					new String(Base64.getDecoder().decode(filename.get()), StandardCharsets.UTF_8));
 			assertEquals("wire-version", uploaded.versionId());
 			var download = store.presign(uploaded);

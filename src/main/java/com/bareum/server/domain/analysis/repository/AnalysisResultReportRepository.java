@@ -10,6 +10,8 @@ import org.springframework.data.repository.Repository;
 import com.bareum.server.domain.analysis.entity.AnalysisResultReport;
 
 public interface AnalysisResultReportRepository extends Repository<AnalysisResultReport, Long> {
+	AnalysisResultReport save(AnalysisResultReport report);
+
 	String VISIBLE_REPORTS = """
 			select result from AnalysisResultReport result
 			join fetch result.reportAnalysis a

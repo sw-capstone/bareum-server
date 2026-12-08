@@ -3,6 +3,7 @@ package com.bareum.server.domain.report.repository;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -44,6 +45,16 @@ public interface ReportIntakeRequestRepository extends JpaRepository<ReportIntak
 	List<Long> findOrphanCleanupIds(Instant now, long afterId, int batchSize);
 
 	boolean existsByReportIdAndStatus(Long reportId, ReportIntakeStatus status);
+
+	@Query(value = """
+			SELECT reserved_filename FROM report_intake_request
+			WHERE member_id = :memberId AND status = 'PROCESSING' AND reserved_filename IS NOT NULL
+			UNION ALL
+			SELECT f.filename FROM report_file f JOIN report r ON r.id = f.report_id
+			WHERE r.member_id = :memberId AND r.deleted_at IS NULL
+			  AND f.file_role = 'ORIGINAL' AND f.deleted_at IS NULL
+			""", nativeQuery = true)
+	Set<String> findOccupiedFilenames(long memberId);
 
 	@Modifying
 	@Query(value = """

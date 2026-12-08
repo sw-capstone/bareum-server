@@ -42,6 +42,24 @@ class ReportIntakeStorageIntegrationTests {
 	private final JsonMapper mapper = JsonMapper.builder().build();
 
 	@Test
+	void filenameReservationsAreScopedToTheMemberAndFitUnicodeFilenamesAtTheLimit() {
+		var first = persistMember();
+		var other = persistMember();
+		String stem = "📄".repeat(251);
+		String filename = stem + ".PDF";
+		assertEquals(filename, reserveFilename(first, filename));
+		assertEquals(filename, reserveFilename(other, filename));
+		String suffixed = "📄".repeat(247) + " (1).PDF";
+		assertEquals(suffixed, reserveFilename(first, suffixed));
+		assertEquals("📄".repeat(247) + " (2).PDF", reserveFilename(first, filename));
+	}
+
+	private String reserveFilename(Member owner, String filename) {
+		return commands.reserve(owner.getId(), UUID.randomUUID(), IntakeFixtures.HASH,
+				"reports/" + UUID.randomUUID() + ".pdf", filename).filename();
+	}
+
+	@Test
 	void requestKeysAreUniquePerMemberButCanBeUsedByDifferentMembers() {
 		Member first = persistMember();
 		Member second = persistMember();
@@ -107,7 +125,7 @@ class ReportIntakeStorageIntegrationTests {
 		entities.persist(attempt);
 		var request = attachOriginal(persistOriginal(report));
 		request.attachAttempt(attempt);
-		request.complete(201, mapper.valueToTree(ReportUploadResponse.from(attempt)),
+		request.complete(201, mapper.valueToTree(ReportUploadResponse.from(attempt, "보고서.pdf")),
 				IntakeFixtures.NOW.plusSeconds(2));
 		entities.persist(request);
 		entities.flush();
@@ -158,10 +176,10 @@ class ReportIntakeStorageIntegrationTests {
 		var orphan = terminalRequest(member);
 		// Even a crash before cleanup scheduling must not lose the planned S3 key.
 		var planned = IntakeFixtures.request(member);
-		planned.assignSourceKey("reports/uncertain-upload.pdf");
+		planned.reserveSource("reports/uncertain-upload.pdf", "보고서.pdf");
 		planned.complete(500, mapper.createObjectNode(), IntakeFixtures.NOW.plusSeconds(1));
 		var collecting = IntakeFixtures.request(member);
-		collecting.assignSourceKey("reports/orphan.pdf");
+		collecting.reserveSource("reports/orphan.pdf", "보고서.pdf");
 		collecting.complete(500, mapper.createObjectNode(), IntakeFixtures.NOW.plusSeconds(1));
 		collecting.scheduleOrphanCleanup(IntakeFixtures.NOW.plusSeconds(2));
 		for (var request : new ReportIntakeRequest[] {expired, processing, orphan, planned, collecting}) {
@@ -247,7 +265,7 @@ class ReportIntakeStorageIntegrationTests {
 
 	private ReportIntakeRequest attachOriginal(ReportFile file) {
 		var request = IntakeFixtures.request(file.getReport().getMember());
-		request.assignSourceKey(file.getObjectKey());
+		request.reserveSource(file.getObjectKey(), file.getFilename());
 		request.recordUploadedSource(IntakeFixtures.source(file.getObjectKey()));
 		request.attachReport(file);
 		return request;

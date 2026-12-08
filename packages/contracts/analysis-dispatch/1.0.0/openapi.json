@@ -1,0 +1,783 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "AI 분석 접수와 상태 조회",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "/internal/v1"
+    }
+  ],
+  "security": [
+    {
+      "serviceToken": []
+    }
+  ],
+  "paths": {
+    "/analyses": {
+      "post": {
+        "operationId": "acceptAnalysis",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Submission"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "같은 analysisId와 입력의 접수를 저장했다. 중복 요청도 같은 작업을 사용한다."
+          },
+          "409": {
+            "description": "이미 접수한 analysisId의 입력이 다르다."
+          }
+        }
+      }
+    },
+    "/analyses/{analysisId}/status": {
+      "get": {
+        "operationId": "checkAnalysisReceipt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysisId",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AI가 저장한 현재 상태. 종료 상태는 ANALYSIS_FINISHED 콜백의 snapshot 객체와 같은 형식이다.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ActiveStatus"
+                    },
+                    {
+                      "$ref": "#/components/schemas/FinishedSnapshot"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "AI가 해당 작업을 접수한 적이 없다고 확인했다.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code"
+                      ],
+                      "properties": {
+                        "code": {
+                          "const": "ANALYSIS_NOT_ACCEPTED"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "저장된 상태를 일시적으로 확인할 수 없다.",
+            "headers": {
+              "Retry-After": {
+                "description": "재조회까지 기다릴 초 또는 HTTP 날짜",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "serviceToken": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Submission": {
+        "type": "object",
+        "required": [
+          "analysisId",
+          "reportId",
+          "reportType",
+          "rulesetVersion",
+          "promptVersion",
+          "content"
+        ],
+        "properties": {
+          "analysisId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "reportId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "reportType": {
+            "enum": [
+              "PLAN",
+              "RESULT"
+            ]
+          },
+          "rulesetVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "promptVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "content": {
+            "$ref": "../../report-content/1.0.0/content.schema.json"
+          }
+        }
+      },
+      "ActiveStatus": {
+        "type": "object",
+        "required": [
+          "analysisId",
+          "status",
+          "steps"
+        ],
+        "properties": {
+          "analysisId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "status": {
+            "enum": [
+              "QUEUED",
+              "RUNNING"
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "$ref": "#/components/schemas/StepProgress"
+            },
+            "description": "현재까지 관측한 AI 단계별 최신 상태. 각 stepCode는 한 번만 보낸다."
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "QUEUED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "steps": {
+                  "maxItems": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "StepProgress": {
+        "type": "object",
+        "required": [
+          "stepCode",
+          "status"
+        ],
+        "properties": {
+          "stepCode": {
+            "enum": [
+              "STRUCTURE",
+              "REGULATION",
+              "EXPRESSION",
+              "CONSISTENCY",
+              "SUGGESTION",
+              "SCORING"
+            ]
+          },
+          "status": {
+            "enum": [
+              "PROCESSING",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELLED",
+              "SKIPPED"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failureCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 30
+          },
+          "failureReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "PROCESSING"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "startedAt"
+              ],
+              "properties": {
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "finishedAt": {
+                  "type": "null"
+                }
+              }
+            },
+            "else": {
+              "required": [
+                "finishedAt"
+              ],
+              "properties": {
+                "finishedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "SUCCEEDED",
+                    "FAILED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "startedAt"
+              ],
+              "properties": {
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "SKIPPED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "startedAt": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "FAILED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "failureCode",
+                "failureReason"
+              ],
+              "properties": {
+                "failureCode": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "maxLength": 30
+                },
+                "failureReason": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "failureCode": {
+                  "type": "null"
+                },
+                "failureReason": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "FinishedSnapshot": {
+        "type": "object",
+        "required": [
+          "analysisId",
+          "status",
+          "finishedAt",
+          "steps"
+        ],
+        "properties": {
+          "analysisId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "status": {
+            "enum": [
+              "SUCCEEDED",
+              "PARTIAL_FAILED",
+              "FAILED",
+              "CANCELLED"
+            ]
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failureCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 30
+          },
+          "failureReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 6,
+            "maxItems": 6,
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/StepProgress"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "SUCCEEDED",
+                        "FAILED",
+                        "CANCELLED",
+                        "SKIPPED"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "description": "AI 6개 단계를 각각 한 번 포함한다. 각 단계 종료 시각은 전체 finishedAt 이하여야 한다."
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "FAILED",
+                    "PARTIAL_FAILED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "failureCode",
+                "failureReason"
+              ],
+              "properties": {
+                "failureCode": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "maxLength": 30
+                },
+                "failureReason": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "failureCode": {
+                  "type": "null"
+                },
+                "failureReason": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "SUCCEEDED",
+                    "PARTIAL_FAILED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "result"
+              ],
+              "properties": {
+                "result": {
+                  "$ref": "#/components/schemas/AnalysisResult"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "SUCCEEDED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "steps": {
+                  "items": {
+                    "properties": {
+                      "status": {
+                        "const": "SUCCEEDED"
+                      }
+                    }
+                  }
+                },
+                "result": {
+                  "required": [
+                    "totalScore"
+                  ],
+                  "properties": {
+                    "totalScore": {
+                      "type": "number"
+                    },
+                    "areaResults": {
+                      "minItems": 4
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AnalysisResult": {
+        "type": "object",
+        "required": [
+          "areaResults",
+          "issueGroups"
+        ],
+        "properties": {
+          "totalScore": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 999.99,
+            "multipleOf": 0.01
+          },
+          "areaResults": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/components/schemas/AreaResult"
+            },
+            "description": "실제 시작한 영역만 한 번씩 보낸다."
+          },
+          "issueGroups": {
+            "type": "array",
+            "description": "AI는 ISSUE-001 상세용 IssueDetailGroupInput을 보낸다. 같은 문장의 이슈는 같은 targetId의 카드 하나에 담는다. 카드는 위치 하나에 한 장이므로 같은 targetId의 카드(SENTENCE, PARAGRAPH, SECTION)가 둘 이상이면 종료 결과 전체를 거절한다. targetId가 없는 DOCUMENT 카드는 여러 장일 수 있다. 한 결과의 모든 카드는 같은 형식을 사용한다. 기존 ISSUE-007 목록 형식과 scope 없는 집계 형식도 수신한다.",
+            "anyOf": [
+              { "items": { "$ref": "#/components/schemas/IssueDetailGroupInput" } },
+              {
+                "items": {
+                  "$ref": "#/components/schemas/IssueGroupInput",
+                  "description": "기존 목록 카드. suggestion 키를 생략한 기존 결과는 이슈에 추가 메타데이터가 있어도 목록 조회에 사용할 수 있다.",
+                  "properties": { "suggestion": false }
+                }
+              },
+              { "items": { "not": { "type": "object", "required": ["scope"] } } }
+            ]
+          },
+          "validationCoverage": {
+            "type": ["object", "null"],
+            "description": "집계 정보가 없거나 전체 검사 대상 수를 알 수 없으면 생략하거나 null로 보낸다. 판정 완료와 판단 보류 건수의 합은 전체 대상 수 이하여야 한다.",
+            "required": ["totalChecks", "evaluatedChecks", "undeterminedChecks"],
+            "properties": {
+              "totalChecks": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+              "evaluatedChecks": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+              "undeterminedChecks": { "type": "integer", "minimum": 0, "maximum": 2147483647 }
+            }
+          }
+        },
+        "description": "취소를 제외하고 SCORING이 성공했을 때만 totalScore에 점수를 넣는다."
+      },
+      "IssueGroupInput": {
+        "type": "object",
+        "required": ["scope", "summary", "issues"],
+        "properties": {
+          "scope": { "enum": ["SENTENCE", "PARAGRAPH", "SECTION", "DOCUMENT"] },
+          "targetId": { "type": ["string", "null"], "format": "uuid", "description": "분석 요청 본문의 ID. SENTENCE는 unit.id, PARAGRAPH는 텍스트 블록 id, SECTION은 section.id를 사용한다. DOCUMENT는 null이거나 생략한다." },
+          "summary": { "type": "string", "pattern": "\\S" },
+          "issues": {
+            "type": "array", "minItems": 1,
+            "items": { "$ref": "#/components/schemas/IssueSummaryInput" }
+          }
+        },
+        "if": { "properties": { "scope": { "const": "DOCUMENT" } } },
+        "then": { "properties": { "targetId": { "type": "null" } } },
+        "else": { "required": ["targetId"], "properties": { "targetId": { "type": "string" } } }
+      },
+      "IssueSummaryInput": {
+        "type": "object",
+        "required": ["severity", "areaCode"],
+        "properties": {
+          "severity": { "enum": ["HIGH", "MEDIUM", "LOW", "UNDETERMINED"] },
+          "areaCode": { "enum": ["STRUCTURE", "REGULATION", "EXPRESSION", "CONSISTENCY"] }
+        }
+      },
+      "IssueDetailGroupInput": {
+        "type": "object",
+        "description": "종료 콜백과 상태 복구 응답이 공유하는 상세 카드. 예시는 연동 테스트용 가상 보고서의 문장 두 개를 사용한다.",
+        "allOf": [{ "$ref": "#/components/schemas/IssueGroupInput" }],
+        "required": ["suggestion"],
+        "properties": {
+          "issues": { "type": "array", "items": { "$ref": "#/components/schemas/IssueDetailInput" } },
+          "suggestion": {
+            "description": "카드의 모든 이슈를 고려한 수정안 한 개. 제공할 수정안이 없으면 null을 보낸다.",
+            "oneOf": [{ "$ref": "#/components/schemas/SentenceSuggestionInput" }, { "type": "null" }]
+          }
+        },
+        "if": { "properties": { "scope": { "const": "SENTENCE" } } },
+        "else": { "properties": { "suggestion": { "type": "null" } } },
+        "examples": [
+          {
+            "scope": "SENTENCE",
+            "targetId": "30000000-0000-4000-8000-000000000001",
+            "summary": "제출 기한의 띄어쓰기를 확인해 주세요.",
+            "issues": [
+              {
+                "areaCode": "EXPRESSION",
+                "severity": "LOW",
+                "title": "조사 ‘까지’의 띄어쓰기 오류",
+                "reason": "‘12월 3일 까지’에서 조사 ‘까지’는 앞말에 붙여 써야 합니다.",
+                "reviewGuidance": null,
+                "evidences": [
+                  {
+                    "evidenceType": "GUIDELINE",
+                    "sourceTitle": "보고서 작성 지침 예시",
+                    "sourceLocator": "2장 띄어쓰기",
+                    "quotedText": "조사는 앞말에 붙여 쓴다.",
+                    "sourceUrl": "https://example.org/writing-guide"
+                  }
+                ]
+              }
+            ],
+            "suggestion": {
+              "generationType": "RULE",
+              "changes": [{ "replacement": "신청서를 12월 3일까지 제출한다." }]
+            }
+          },
+          {
+            "scope": "SENTENCE",
+            "targetId": "30000000-0000-4000-8000-000000000002",
+            "summary": "만족 비율이 집계표와 다르고, 목표 달성 여부는 확인이 필요합니다.",
+            "issues": [
+              {
+                "areaCode": "CONSISTENCY",
+                "severity": "HIGH",
+                "title": "만족 비율과 집계 인원 불일치",
+                "reason": "본문에는 만족 비율이 90%로 적혀 있지만, 집계표의 응답자 10명 중 만족 응답은 8명으로 80%입니다.",
+                "reviewGuidance": null,
+                "evidences": [
+                  {
+                    "evidenceType": "OTHER",
+                    "sourceTitle": "분석 대상 보고서",
+                    "sourceLocator": "표 2. 만족도 조사 결과",
+                    "quotedText": "전체 응답 10명, 만족 응답 8명",
+                    "sourceUrl": null
+                  }
+                ]
+              },
+              {
+                "areaCode": "REGULATION",
+                "severity": "UNDETERMINED",
+                "title": "지침상 목표 달성 여부 확인 필요",
+                "reason": "본문에서 인용한 지침의 목표 기준을 확인할 수 없어 달성 여부를 판정하기 어렵습니다.",
+                "reviewGuidance": "해당 연도 지침에서 목표 만족률과 적용 대상을 확인해 주세요.",
+                "evidences": []
+              }
+            ],
+            "suggestion": {
+              "generationType": "LLM",
+              "changes": [{ "replacement": "응답자 10명 중 8명(80%)이 만족했으며, 지침상 목표 달성 여부는 확인이 필요하다." }]
+            }
+          }
+        ]
+      },
+      "IssueDetailInput": {
+        "type": "object",
+        "allOf": [{ "$ref": "#/components/schemas/IssueSummaryInput" }],
+        "required": ["title", "reason", "reviewGuidance", "evidences"],
+        "properties": {
+          "title": { "type": "string", "pattern": "\\S", "maxLength": 255, "description": "개별 이슈의 짧은 설명" },
+          "reason": { "type": "string", "pattern": "\\S", "description": "판정 사유. UNDETERMINED이면 판정을 보류한 이유를 적는다." },
+          "reviewGuidance": { "type": ["string", "null"], "pattern": "\\S", "description": "사용자가 확인할 사항. 확인할 사항이 없으면 null을 보낸다." },
+          "evidences": { "type": "array", "items": { "$ref": "#/components/schemas/IssueEvidenceInput" }, "description": "이 이슈의 판정에 사용한 근거. 확인된 근거가 없으면 빈 배열을 보낸다." }
+        },
+        "if": { "properties": { "severity": { "const": "UNDETERMINED" } } },
+        "then": { "properties": { "reviewGuidance": { "type": "string" } } }
+      },
+      "IssueEvidenceInput": {
+        "type": "object",
+        "required": ["evidenceType", "sourceTitle", "quotedText", "sourceUrl"],
+        "properties": {
+          "evidenceType": { "enum": ["LAW", "LOCAL_LAW", "ADMINISTRATIVE_RULE", "GUIDELINE", "HIGHER_LEVEL_PLAN", "POLICY", "OFFICIAL_DOCUMENT", "INTERNAL_DIRECTIVE", "OTHER"] },
+          "sourceTitle": { "type": "string", "pattern": "\\S", "maxLength": 255 },
+          "sourceLocator": { "type": ["string", "null"], "maxLength": 255, "description": "근거 문서 안의 조문, 페이지 또는 표 번호 등 인용 위치" },
+          "quotedText": { "type": "string", "pattern": "\\S", "description": "출처에서 실제로 인용한 구절" },
+          "sourceUrl": { "type": ["string", "null"], "format": "uri", "description": "근거 원문 링크. 공개 링크가 없으면 null을 보낸다." }
+        }
+      },
+      "SentenceSuggestionInput": {
+        "type": "object",
+        "required": ["generationType", "changes"],
+        "properties": {
+          "generationType": { "enum": ["RULE", "LLM"], "description": "RULE은 규칙으로 만든 제안, LLM은 모델이 작성한 제안이다." },
+          "changes": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {
+              "type": "object", "required": ["replacement"],
+              "properties": {
+                "replacement": { "type": "string", "pattern": "\\S", "description": "카드의 모든 이슈를 고려해 제안하는 수정 후 문장 전체" }
+              }
+            }
+          }
+        }
+      },
+      "AreaResult": {
+        "type": "object",
+        "required": [
+          "areaCode"
+        ],
+        "properties": {
+          "areaCode": {
+            "enum": [
+              "STRUCTURE",
+              "REGULATION",
+              "EXPRESSION",
+              "CONSISTENCY"
+            ]
+          },
+          "deductionScore": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 999.99,
+            "multipleOf": 0.01
+          },
+          "resultDetail": {}
+        }
+      }
+    }
+  }
+}

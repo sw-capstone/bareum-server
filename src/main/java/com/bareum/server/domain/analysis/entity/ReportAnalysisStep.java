@@ -2,6 +2,7 @@ package com.bareum.server.domain.analysis.entity;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.UUID;
 
 import org.hibernate.annotations.ColumnDefault;
 
@@ -9,6 +10,7 @@ import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepStatus;
 import com.bareum.server.domain.analysis.exception.AnalysisErrorCode;
 import com.bareum.server.domain.analysis.exception.AnalysisException;
+import com.bareum.server.domain.analysis.progress.StepProgress;
 import com.bareum.server.global.entity.BaseTimeEntity;
 
 import jakarta.persistence.Column;
@@ -65,6 +67,9 @@ public class ReportAnalysisStep extends BaseTimeEntity {
 	@ColumnDefault("0")
 	private int retryCount;
 
+	@Column(name = "generation_request_key")
+	private UUID generationRequestKey;
+
 	@ManyToOne(fetch = FetchType.LAZY, optional = false)
 	@JoinColumn(name = "report_analysis_id", nullable = false)
 	private ReportAnalysis reportAnalysis;
@@ -79,6 +84,38 @@ public class ReportAnalysisStep extends BaseTimeEntity {
 
 	public static ReportAnalysisStep create(AnalysisStepCode stepCode, ReportAnalysis reportAnalysis) {
 		return new ReportAnalysisStep(stepCode, reportAnalysis);
+	}
+
+	public boolean applyProgress(StepProgress progress) {
+		if (stepCode != progress.stepCode()) {
+			throw new AnalysisException(AnalysisErrorCode.INVALID_PROGRESS_EVENT);
+		}
+		if (status == progress.status()) {
+			return false;
+		}
+		if (status != AnalysisStepStatus.PENDING && status != AnalysisStepStatus.PROCESSING) {
+			if (progress.status() == AnalysisStepStatus.PROCESSING) {
+				return false;
+			}
+			throw new AnalysisException(AnalysisErrorCode.INVALID_PROGRESS_EVENT);
+		}
+		if (status == AnalysisStepStatus.PROCESSING && (progress.status() == AnalysisStepStatus.SKIPPED
+				|| progress.finishedAt().isBefore(startedAt))) {
+			throw new AnalysisException(AnalysisErrorCode.INVALID_PROGRESS_EVENT);
+		}
+		// 시작 알림보다 종료 알림이 먼저 도착하면 시작 시각도 함께 반영한다.
+		if (status == AnalysisStepStatus.PENDING && progress.startedAt() != null && progress.finishedAt() != null) {
+			start(progress.startedAt());
+		}
+		switch (progress.status()) {
+			case PROCESSING -> start(progress.startedAt());
+			case SUCCEEDED -> succeed(progress.finishedAt());
+			case FAILED -> fail(progress.failureCode(), progress.failureReason(), progress.finishedAt());
+			case CANCELLED -> cancel(progress.finishedAt());
+			case SKIPPED -> skip(progress.finishedAt());
+			case PENDING -> throw new AnalysisException(AnalysisErrorCode.INVALID_PROGRESS_EVENT);
+		}
+		return true;
 	}
 
 	public void start(Instant startedAt) {
@@ -108,6 +145,20 @@ public class ReportAnalysisStep extends BaseTimeEntity {
 		finish(AnalysisStepStatus.FAILED, finishedAt);
 		this.failureCode = failureCode;
 		this.failureReason = failureReason;
+	}
+
+	public void reopenReportGeneration(UUID requestKey, Instant now) {
+		if (stepCode != AnalysisStepCode.REPORT_GENERATION || status != AnalysisStepStatus.FAILED) {
+			throw new AnalysisException(AnalysisErrorCode.ANALYSIS_RETRY_UNAVAILABLE);
+		}
+		reportAnalysis.reopenReportGeneration();
+		generationRequestKey = requestKey;
+		retryCount = 0;
+		startedAt = finishedAt != null && now.isBefore(finishedAt) ? finishedAt : now;
+		finishedAt = null;
+		failureCode = null;
+		failureReason = null;
+		status = AnalysisStepStatus.PROCESSING;
 	}
 
 	/** 첫 리포트 생성 시도가 일시 오류로 끝났을 때 같은 단계에서 재시도한다. */

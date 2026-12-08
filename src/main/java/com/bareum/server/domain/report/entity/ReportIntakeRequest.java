@@ -78,6 +78,9 @@ public class ReportIntakeRequest extends BaseTimeEntity {
 	@JoinColumn(name = "parse_attempt_id")
 	private ReportParseAttempt parseAttempt;
 
+	@Column(name = "reserved_filename", length = 255)
+	private String reservedFilename;
+
 	@Column(name = "source_object_key", columnDefinition = "text")
 	private String sourceObjectKey;
 
@@ -158,18 +161,22 @@ public class ReportIntakeRequest extends BaseTimeEntity {
 		}
 	}
 
-	public void assignSourceKey(String objectKey) {
+	public void reserveSource(String objectKey, String filename) {
 		requireProcessing();
 		if (objectKey == null || objectKey.isBlank()
-				|| (sourceObjectKey != null && !sourceObjectKey.equals(objectKey))) {
+				|| filename == null || filename.isBlank()
+				|| (sourceObjectKey != null
+						&& (!sourceObjectKey.equals(objectKey) || !filename.equals(reservedFilename)))) {
 			throw new ReportException(ReportErrorCode.INTAKE_REPORT_MISMATCH);
 		}
 		sourceObjectKey = objectKey;
+		reservedFilename = filename;
 	}
 
 	public void recordUploadedSource(UploadedReportFile source) {
 		requireProcessing();
-		if (!Objects.equals(sourceObjectKey, source.objectKey())) {
+		if (!Objects.equals(sourceObjectKey, source.objectKey())
+				|| !Objects.equals(reservedFilename, source.originalFilename())) {
 			throw new ReportException(ReportErrorCode.INTAKE_REPORT_MISMATCH);
 		}
 		sourceVersionId = source.versionId();
@@ -184,6 +191,7 @@ public class ReportIntakeRequest extends BaseTimeEntity {
 				|| (member.getId() != null && member.getId().equals(ownerMember.getId()));
 		if (!sameMember || report != null || source.getRole() != ReportFileRole.ORIGINAL
 				|| source.getDeletedAt() != null || sourceCleanupAfter != null
+				|| !Objects.equals(reservedFilename, source.getFilename())
 				|| !Objects.equals(sourceObjectKey, source.getObjectKey())
 				|| !Objects.equals(sourceVersionId, source.getVersionId())) {
 			throw new ReportException(ReportErrorCode.INTAKE_REPORT_MISMATCH);

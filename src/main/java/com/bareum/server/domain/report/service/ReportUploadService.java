@@ -79,12 +79,13 @@ public class ReportUploadService {
 		String fingerprint
 	) {
 		Reservation reservation = commands.reserve(memberId, key, fingerprint,
-				sources.newObjectKey(memberId, original.format()));
+				sources.newObjectKey(memberId, original.format()), original.filename());
 		if (reservation.replay() != null) {
 			return reservation.replay();
 		}
 		try {
 			properties.requireConfigured();
+			original = original.withFilename(reservation.filename());
 			UploadedReportFile source = sources.upload(reservation.objectKey(), original);
 			commands.recordSource(reservation.requestId(), source);
 			commands.attachReport(reservation.requestId(), type, source);

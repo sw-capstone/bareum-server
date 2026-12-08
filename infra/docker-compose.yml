@@ -75,6 +75,8 @@ services:
     env_file:
       - path: ${AI_ENV_FILE:-./env/.env.ai}
         format: raw
+    environment:
+      BAREUM_AI_CALLBACK_BASE_URL: http://server:8080
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "--output", "/dev/null", "http://127.0.0.1:8000/health"]
       interval: 10s
