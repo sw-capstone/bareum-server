@@ -17,6 +17,7 @@ import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse;
 import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse.AreaSummary;
 import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse.CoverageSummary;
 import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse.ReportGeneration;
+import com.bareum.server.domain.analysis.dto.response.ResultReportListResponse;
 import com.bareum.server.domain.analysis.entity.ReportAnalysisStep;
 import com.bareum.server.domain.analysis.enums.AnalysisAreaCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
@@ -44,6 +45,12 @@ public class AnalysisResultService {
 	private final ReportAnalysisAreaResultRepository areas;
 	private final AnalysisResultReportRepository reports;
 	private final IssueDetailReader cards;
+
+	@Transactional(readOnly = true)
+	public ResultReportListResponse listReports(long memberId, String keyword) {
+		String search = keyword == null ? "" : keyword.strip();
+		return new ResultReportListResponse(reports.findVisibleItems(memberId, search));
+	}
 
 	// 조회 도중 리포트 생성이 끝나더라도 리포트 ID와 단계 상태를 같은 시점 기준으로 읽는다.
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
