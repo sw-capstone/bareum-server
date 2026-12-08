@@ -190,9 +190,11 @@ class AnalysisStartIntegrationTests {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = {"/analyses", "/analyses/{analysisId}/retry", "/analyses/{analysisId}/cancel"})
+	@ValueSource(
+		strings = {"/analyses", "/analyses/{analysisId}/retry", "/analyses/{analysisId}/cancel", "/reports/{reportId}"})
 	void publishedContractMatchesTheRegistrationEndpoint(String path) throws Exception {
-		String pointer = path.replace("/", "~1") + "/post";
+		boolean deleteReport = path.equals("/reports/{reportId}");
+		String pointer = path.replace("/", "~1") + (deleteReport ? "/delete" : "/post");
 		var contract = json.readTree(Files.readString(Path.of("packages/contracts/analysis/1.0.0/openapi.json")))
 				.at("/paths/" + pointer);
 		var api = http.send(HttpRequest.newBuilder(uri("/v3/api-docs")).GET().build(),
@@ -213,7 +215,7 @@ class AnalysisStartIntegrationTests {
 			assertEquals(expected.at("/schema/format"), actual.at("/schema/format"));
 		}
 		assertEquals(contract.required("responses").propertyNames(), operation.required("responses").propertyNames());
-		if (path.endsWith("/cancel")) {
+		if (path.endsWith("/cancel") || deleteReport) {
 			assertEquals(1, operation.required("parameters").size());
 			assertFalse(operation.required("responses").required("204").has("content"));
 			return;
@@ -278,6 +280,29 @@ class AnalysisStartIntegrationTests {
 		jdbc.update("update report_analysis set status='SUCCEEDED' where id=?", result);
 		assertEquals(result, acceptedId(retry(owner, source, key)));
 		assertConflict(retry(owner, source, UUID.randomUUID()), "ANALYSIS-0019");
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = {true, false})
+	void deletionAndNewExecutionCannotBothSucceed(boolean retrying) throws Exception {
+		var owner = account();
+		long report = readyReport(owner);
+		long failed = acceptedId(post(owner, report, UUID.randomUUID()));
+		markFailed(failed, "FAILED");
+		var deletion = http.sendAsync(HttpRequest.newBuilder(uri("/api/v1/reports/" + report))
+				.header("Authorization", "Bearer " + owner.token())
+				.DELETE()
+				.build(), HttpResponse.BodyHandlers.ofString());
+		var key = UUID.randomUUID().toString();
+		var execution =
+				retrying ? sendRetry(owner.token(), failed, key) : send(owner.token(), Long.toString(report), key);
+		int deleted = deletion.get(10, TimeUnit.SECONDS).statusCode();
+		int started = execution.get(10, TimeUnit.SECONDS).statusCode();
+		assertTrue((deleted == 204 && started == 404) || (deleted == 409 && started == 202),
+				"delete=" + deleted + ", execution=" + started);
+		assertEquals(deleted == 204 ? 1 : 0, jdbc.queryForObject(
+				"select count(*) from report_file where report_id=? and cleanup_after is not null", Integer.class,
+				report));
 	}
 
 	@Test
