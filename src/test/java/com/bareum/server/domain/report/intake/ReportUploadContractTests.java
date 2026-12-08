@@ -132,6 +132,11 @@ class ReportUploadContractTests {
 	@Profile("report-intake-contract-fixture")
 	static class ContractController implements ReportControllerDocs {
 		@Override
+		public ResponseEntity<Void> deleteReport(Long reportId, LoginPrincipal principal) {
+			return ResponseEntity.noContent().build();
+		}
+
+		@Override
 		public ResponseEntity<ReportPreviewResponse> preview(Long reportId, LoginPrincipal principal) {
 			return ResponseEntity.ok()
 					.cacheControl(CacheControl.noStore())

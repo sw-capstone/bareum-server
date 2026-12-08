@@ -201,7 +201,9 @@ class AnalysisResultIntegrationTests {
 		assertEquals(404, get(detailPath(group), token).statusCode());
 		assertEquals(409, get(resultPath(id), token).statusCode());
 		assertEquals("ANALYSIS-0026",
-				json.readTree(get("/api/v1/analyses/" + id + "/report", token).body()).required("code").asString());
+				json.readTree(get("/api/v1/analyses/" + id + "/result-report", token).body())
+						.required("code")
+						.asString());
 	}
 
 	@Test
@@ -212,7 +214,7 @@ class AnalysisResultIntegrationTests {
 		var generating = CompletableFuture.runAsync(generation::generateNext);
 		var response = cancel(id, token);
 		generating.get(10, TimeUnit.SECONDS);
-		var path = "/api/v1/analyses/" + id + "/report";
+		var path = "/api/v1/analyses/" + id + "/result-report";
 		if (response.statusCode() == 204) {
 			assertEquals(409, get(path, token).statusCode());
 			assertEquals(0, jdbc.queryForObject(
@@ -293,12 +295,12 @@ class AnalysisResultIntegrationTests {
 		assertEquals(2, body.at("/validationCoverage/undeterminedChecks").asInt());
 		assertEquals(80, body.at("/validationCoverage/coverageRate").asDouble());
 		assertEquals("PROCESSING", body.at("/reportGeneration/status").asString());
-		assertTrue(body.at("/reportGeneration/href").isNull());
+		assertTrue(body.at("/reportGeneration/resultReportId").isNull());
 		generation.generateNext();
 		var generated = result();
 		assertEquals("SUCCEEDED", generated.at("/reportGeneration/status").asString());
 		assertTrue(generated.at("/reportGeneration/resultReportId").asLong() > 0);
-		assertEquals("/api/v1/analyses/" + id + "/report", generated.at("/reportGeneration/href").asString());
+		assertTrue(generated.at("/reportGeneration/href").isMissingNode());
 	}
 
 	@ParameterizedTest
@@ -372,7 +374,7 @@ class AnalysisResultIntegrationTests {
 		assertEquals(0, body.required("validationCoverage").required("totalChecks").asInt());
 		assertTrue(body.at("/validationCoverage/coverageRate").isNull());
 		assertEquals("FAILED", body.at("/reportGeneration/status").asString());
-		assertTrue(body.at("/reportGeneration/href").isNull());
+		assertTrue(body.at("/reportGeneration/resultReportId").isNull());
 	}
 
 	@Test
@@ -910,20 +912,19 @@ class AnalysisResultIntegrationTests {
 	}
 
 	@Test
-	void opensGeneratedReportFromResultLinkWithTheSameCardsInDocumentOrder() throws Exception {
+	void opensGeneratedReportByAnalysisIdWithTheSameCardsInDocumentOrder() throws Exception {
 		useExampleBody("pdf");
 		var examples = detailedCards();
 		var reversed = json.createArrayNode().add(examples.get(1)).add(examples.get(0));
 		var snapshot = snapshotWithCards(reversed, AnalysisFinishedSnapshot.Status.SUCCEEDED);
-		String path = "/api/v1/analyses/" + id + "/report";
+		String path = "/api/v1/analyses/" + id + "/result-report";
 		assertReportWaiting(path, "PENDING");
 		finished.receive(id, UUID.randomUUID(), snapshot);
 		assertReportWaiting(path, "PROCESSING");
 		generation.generateNext();
 
 		var aggregate = result();
-		var href = aggregate.at("/reportGeneration/href").asString();
-		var response = get(href, token);
+		var response = get(path, token);
 		assertEquals(200, response.statusCode(), response.body());
 		var envelope = json.readTree(response.body());
 		assertEquals(id, envelope.required("analysisId").asLong());
@@ -956,7 +957,7 @@ class AnalysisResultIntegrationTests {
 		assertEquals("교육을 실시했다.", groups.at("/0/originalText").asString());
 		assertEquals(examples.at("/1/issues/1/reason"), groups.at("/1/issues/1/reason"));
 		assertEquals(json.createArrayNode(), groups.at("/1/issues/1/evidences"));
-		assertEquals(envelope, json.readTree(get(href, token).body()));
+		assertEquals(envelope, json.readTree(get(path, token).body()));
 	}
 
 	@Test
@@ -993,7 +994,7 @@ class AnalysisResultIntegrationTests {
 			assertEquals(202, response.statusCode(), response.body());
 			assertEquals(id, json.readTree(response.body()).required("analysisId").asLong());
 		}
-		var reportPath = "/api/v1/analyses/" + id + "/report";
+		var reportPath = "/api/v1/analyses/" + id + "/result-report";
 		assertReportWaiting(reportPath, "PROCESSING");
 		var processing = result();
 		assertEquals("PROCESSING", processing.required("status").asString());
@@ -1046,7 +1047,7 @@ class AnalysisResultIntegrationTests {
 								checks.issueGroups(), new ValidationCoverage(3, 2, 1))));
 		generation.generateNext();
 		var aggregate = result();
-		var response = get(aggregate.at("/reportGeneration/href").asString(), token);
+		var response = get("/api/v1/analyses/" + id + "/result-report", token);
 		assertEquals(200, response.statusCode(), response.body());
 		var body = json.readTree(response.body()).required("report");
 		assertEquals(aggregate.required("validationCoverage"), body.required("validationCoverage"));
@@ -1063,7 +1064,7 @@ class AnalysisResultIntegrationTests {
 						where report_analysis_id=? and step_code='REPORT_GENERATION'
 						""",
 				id);
-		var response = get("/api/v1/analyses/" + id + "/report", token);
+		var response = get("/api/v1/analyses/" + id + "/result-report", token);
 		assertEquals(200, response.statusCode(), response.body());
 		var body = json.readTree(response.body());
 		assertEquals("FAILED", body.required("status").asString());
@@ -1080,17 +1081,17 @@ class AnalysisResultIntegrationTests {
 		jdbc.update(
 				"update report_analysis_step set status=? where step_code='REPORT_GENERATION' and report_analysis_id=?",
 				step, id);
-		var response = get("/api/v1/analyses/" + id + "/report", token);
+		var response = get("/api/v1/analyses/" + id + "/result-report", token);
 		assertEquals(409, response.statusCode(), response.body());
 		assertEquals("ANALYSIS-0026", json.readTree(response.body()).required("code").asString());
 	}
 
 	@Test
 	void checksReportAccessBeforeRevealingGenerationStatus() throws Exception {
-		String path = "/api/v1/analyses/" + id + "/report";
+		String path = "/api/v1/analyses/" + id + "/result-report";
 		assertEquals(401, get(path, null).statusCode());
-		assertEquals(400, get("/api/v1/analyses/0/report", token).statusCode());
-		assertEquals(404, get("/api/v1/analyses/" + Long.MAX_VALUE + "/report", token).statusCode());
+		assertEquals(400, get("/api/v1/analyses/0/result-report", token).statusCode());
+		assertEquals(404, get("/api/v1/analyses/" + Long.MAX_VALUE + "/result-report", token).statusCode());
 		var other = createMember();
 		try {
 			assertEquals(404, get(path, tokenFor(other)).statusCode());
@@ -1110,7 +1111,7 @@ class AnalysisResultIntegrationTests {
 
 	@ParameterizedTest
 	@ValueSource(
-		strings = {"/analyses/{analysisId}/result", "/analyses/{analysisId}/report",
+		strings = {"/result-reports", "/analyses/{analysisId}/result", "/analyses/{analysisId}/result-report",
 			"/analyses/{analysisId}/issue-groups", "/issue-groups/{groupId}"})
 	void servedOperationMatchesPublishedContract(String path) throws Exception {
 		var pointer = path.replace("/", "~1") + "/get";

@@ -46,6 +46,7 @@ public class ReportContent extends BaseTimeEntity {
 
 	private ReportContent(Report report, ReportBody content) {
 		this.report = Objects.requireNonNull(report, "report");
+		report.requireActiveIntake();
 		this.content = content;
 	}
 
