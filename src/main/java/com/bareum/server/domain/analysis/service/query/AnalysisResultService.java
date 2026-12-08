@@ -64,8 +64,7 @@ public class AnalysisResultService {
 		var summaries = areaSummaries(byStep, deductions);
 		var generation = byStep.get(AnalysisStepCode.REPORT_GENERATION).getStatus();
 		var resultReportId = generation == AnalysisStepStatus.SUCCEEDED ? owned.getResultReportId() : null;
-		var report = new ReportGeneration(generation, resultReportId,
-				resultReportId == null ? null : "/api/v1/analyses/" + analysisId + "/result-report");
+		var report = new ReportGeneration(generation, resultReportId);
 		return new AnalysisResultResponse(analysisId, owned.getReportId(), status, analysis.getFailureCode(),
 				analysis.getFailureReason(), analysis.getTotalScore(), summaries,
 				countSeverities(analysis.getAiIssueGroups(), CompletedAreas.of(status, byStep.values())),

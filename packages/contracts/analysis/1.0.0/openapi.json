@@ -325,8 +325,7 @@
             "type": "object",
             "required": [
               "status",
-              "resultReportId",
-              "href"
+              "resultReportId"
             ],
             "properties": {
               "status": {
@@ -345,13 +344,6 @@
                   "null"
                 ],
                 "format": "int64"
-              },
-              "href": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "결과 리포트가 생성되면 ANALYSIS-007 조회 경로를 반환한다."
               }
             }
           }

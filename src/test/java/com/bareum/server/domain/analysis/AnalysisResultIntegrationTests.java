@@ -295,12 +295,12 @@ class AnalysisResultIntegrationTests {
 		assertEquals(2, body.at("/validationCoverage/undeterminedChecks").asInt());
 		assertEquals(80, body.at("/validationCoverage/coverageRate").asDouble());
 		assertEquals("PROCESSING", body.at("/reportGeneration/status").asString());
-		assertTrue(body.at("/reportGeneration/href").isNull());
+		assertTrue(body.at("/reportGeneration/resultReportId").isNull());
 		generation.generateNext();
 		var generated = result();
 		assertEquals("SUCCEEDED", generated.at("/reportGeneration/status").asString());
 		assertTrue(generated.at("/reportGeneration/resultReportId").asLong() > 0);
-		assertEquals("/api/v1/analyses/" + id + "/result-report", generated.at("/reportGeneration/href").asString());
+		assertTrue(generated.at("/reportGeneration/href").isMissingNode());
 	}
 
 	@ParameterizedTest
@@ -374,7 +374,7 @@ class AnalysisResultIntegrationTests {
 		assertEquals(0, body.required("validationCoverage").required("totalChecks").asInt());
 		assertTrue(body.at("/validationCoverage/coverageRate").isNull());
 		assertEquals("FAILED", body.at("/reportGeneration/status").asString());
-		assertTrue(body.at("/reportGeneration/href").isNull());
+		assertTrue(body.at("/reportGeneration/resultReportId").isNull());
 	}
 
 	@Test
@@ -912,7 +912,7 @@ class AnalysisResultIntegrationTests {
 	}
 
 	@Test
-	void opensGeneratedReportFromResultLinkWithTheSameCardsInDocumentOrder() throws Exception {
+	void opensGeneratedReportByAnalysisIdWithTheSameCardsInDocumentOrder() throws Exception {
 		useExampleBody("pdf");
 		var examples = detailedCards();
 		var reversed = json.createArrayNode().add(examples.get(1)).add(examples.get(0));
@@ -924,8 +924,7 @@ class AnalysisResultIntegrationTests {
 		generation.generateNext();
 
 		var aggregate = result();
-		var href = aggregate.at("/reportGeneration/href").asString();
-		var response = get(href, token);
+		var response = get(path, token);
 		assertEquals(200, response.statusCode(), response.body());
 		var envelope = json.readTree(response.body());
 		assertEquals(id, envelope.required("analysisId").asLong());
@@ -958,7 +957,7 @@ class AnalysisResultIntegrationTests {
 		assertEquals("교육을 실시했다.", groups.at("/0/originalText").asString());
 		assertEquals(examples.at("/1/issues/1/reason"), groups.at("/1/issues/1/reason"));
 		assertEquals(json.createArrayNode(), groups.at("/1/issues/1/evidences"));
-		assertEquals(envelope, json.readTree(get(href, token).body()));
+		assertEquals(envelope, json.readTree(get(path, token).body()));
 	}
 
 	@Test
@@ -1048,7 +1047,7 @@ class AnalysisResultIntegrationTests {
 								checks.issueGroups(), new ValidationCoverage(3, 2, 1))));
 		generation.generateNext();
 		var aggregate = result();
-		var response = get(aggregate.at("/reportGeneration/href").asString(), token);
+		var response = get("/api/v1/analyses/" + id + "/result-report", token);
 		assertEquals(200, response.statusCode(), response.body());
 		var body = json.readTree(response.body()).required("report");
 		assertEquals(aggregate.required("validationCoverage"), body.required("validationCoverage"));
