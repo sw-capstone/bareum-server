@@ -38,6 +38,22 @@ public interface ReportAnalysisRepository extends Repository<ReportAnalysis, Lon
 	boolean hasActiveAnalysis(long memberId);
 
 	@Query("""
+			select count(a) > 0 from ReportAnalysis a where a.content.report.id = :reportId
+			    and (a.status in (PENDING, PROCESSING) or exists (
+			        select s.id from ReportAnalysisStep s where s.reportAnalysis = a
+			            and s.stepCode = REPORT_GENERATION and s.status = PROCESSING))
+			""")
+	boolean hasUnfinishedWorkForReport(long reportId);
+
+	@Modifying
+	@Query("""
+			update ReportAnalysis a set a.deletedAt = :now, a.updatedAt = :now
+			where a.deletedAt is null and a.content.id in
+			    (select c.id from ReportContent c where c.report.id = :reportId)
+			""")
+	void softDeleteForReport(long reportId, Instant now);
+
+	@Query("""
 			select count(a) > 0 from ReportAnalysis a
 			where a.content.id = :contentId and a.status = SUCCEEDED and a.deletedAt is null
 			""")
