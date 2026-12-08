@@ -1111,7 +1111,7 @@ class AnalysisResultIntegrationTests {
 
 	@ParameterizedTest
 	@ValueSource(
-		strings = {"/analyses/{analysisId}/result", "/analyses/{analysisId}/result-report",
+		strings = {"/result-reports", "/analyses/{analysisId}/result", "/analyses/{analysisId}/result-report",
 			"/analyses/{analysisId}/issue-groups", "/issue-groups/{groupId}"})
 	void servedOperationMatchesPublishedContract(String path) throws Exception {
 		var pointer = path.replace("/", "~1") + "/get";
