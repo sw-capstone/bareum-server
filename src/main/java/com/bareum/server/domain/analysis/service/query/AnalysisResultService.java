@@ -17,6 +17,7 @@ import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse;
 import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse.AreaSummary;
 import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse.CoverageSummary;
 import com.bareum.server.domain.analysis.dto.response.AnalysisResultResponse.ReportGeneration;
+import com.bareum.server.domain.analysis.dto.response.ResultReportListResponse;
 import com.bareum.server.domain.analysis.entity.ReportAnalysisStep;
 import com.bareum.server.domain.analysis.enums.AnalysisAreaCode;
 import com.bareum.server.domain.analysis.enums.AnalysisStepCode;
@@ -45,6 +46,12 @@ public class AnalysisResultService {
 	private final AnalysisResultReportRepository reports;
 	private final IssueDetailReader cards;
 
+	@Transactional(readOnly = true)
+	public ResultReportListResponse listReports(long memberId, String keyword) {
+		String search = keyword == null ? "" : keyword.strip();
+		return new ResultReportListResponse(reports.findVisibleItems(memberId, search));
+	}
+
 	// 조회 도중 리포트 생성이 끝나더라도 리포트 ID와 단계 상태를 같은 시점 기준으로 읽는다.
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public AnalysisResultResponse get(long memberId, long analysisId) {
@@ -64,8 +71,7 @@ public class AnalysisResultService {
 		var summaries = areaSummaries(byStep, deductions);
 		var generation = byStep.get(AnalysisStepCode.REPORT_GENERATION).getStatus();
 		var resultReportId = generation == AnalysisStepStatus.SUCCEEDED ? owned.getResultReportId() : null;
-		var report = new ReportGeneration(generation, resultReportId,
-				resultReportId == null ? null : "/api/v1/analyses/" + analysisId + "/report");
+		var report = new ReportGeneration(generation, resultReportId);
 		return new AnalysisResultResponse(analysisId, owned.getReportId(), status, analysis.getFailureCode(),
 				analysis.getFailureReason(), analysis.getTotalScore(), summaries,
 				countSeverities(analysis.getAiIssueGroups(), CompletedAreas.of(status, byStep.values())),

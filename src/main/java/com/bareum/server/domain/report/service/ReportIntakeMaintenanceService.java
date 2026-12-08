@@ -15,6 +15,7 @@ import com.bareum.server.domain.report.service.command.ReportSourceCommandServic
 import com.bareum.server.domain.report.service.query.ReportMaintenanceQueryService;
 import com.bareum.server.domain.report.source.ReportSourceStore;
 import com.bareum.server.domain.report.source.SourceCleanupTarget;
+import com.bareum.server.global.exception.BusinessException;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -73,8 +74,9 @@ public class ReportIntakeMaintenanceService {
 				try {
 					operation.accept(id);
 				} catch (RuntimeException exception) {
-					log.warn("Report maintenance failed: recordId={}, failureType={}", id,
-							exception.getClass().getSimpleName());
+					String reason = exception instanceof BusinessException failure
+							? failure.getBaseErrorCode().getCode() : exception.getClass().getSimpleName();
+					log.warn("Report maintenance failed: recordId={}, reason={}", id, reason);
 				}
 			}
 			afterId = ids.getLast();

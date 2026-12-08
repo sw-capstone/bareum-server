@@ -196,7 +196,7 @@ public interface AnalysisControllerDocs {
 	@Operation(operationId = "getAnalysisReport",
 		summary = "결과 리포트 조회",
 		description = "ANALYSIS-007. 리포트 생성 단계의 상태를 조회합니다. 성공하면 리포트 본문을, 생성 실패 시 저장된 사유를 반환합니다.")
-	@GetMapping(value = "/{analysisId}/report", produces = MediaType.APPLICATION_JSON_VALUE)
+	@GetMapping(value = "/{analysisId}/result-report", produces = MediaType.APPLICATION_JSON_VALUE)
 	@ApiResponse(responseCode = "200",
 		description = "생성 대기, 생성 중, 완료 또는 생성 실패",
 		content = @Content(schema = @Schema(implementation = AnalysisReportResponse.class)))

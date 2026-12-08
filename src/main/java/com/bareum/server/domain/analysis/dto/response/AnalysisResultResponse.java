@@ -52,8 +52,7 @@ public record AnalysisResultResponse(
 
 	public record ReportGeneration(
 		AnalysisStepStatus status,
-		Long resultReportId,
-		String href
+		Long resultReportId
 	) {
 	}
 }

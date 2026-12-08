@@ -85,6 +85,36 @@ public interface ReportControllerDocs {
 		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
 	);
 
+	@Operation(operationId = "deleteReport",
+		summary = "보고서 및 연결된 분석 기록 삭제",
+		description = "ANALYSIS-009. 본인의 업로드와 연결된 분석 기록을 소프트 삭제하고 원본과 뷰어용 PDF의 정리를 예약합니다.")
+	@DeleteMapping("/{reportId}")
+	@ApiResponse(responseCode = "204", description = "삭제 완료 또는 본인의 중복 삭제 요청", content = @Content)
+	@ApiResponse(responseCode = "400",
+		description = "보고서 식별자 오류",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "401",
+		description = "인증 실패",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "404",
+		description = "대상이 없거나 다른 사용자의 보고서",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "409",
+		description = "대기 또는 진행 중인 분석이나 리포트 생성 작업이 있음",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	@ApiResponse(responseCode = "500",
+		description = "보고서 삭제 또는 파일 정리 요청 저장 실패",
+		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+			schema = @Schema(ref = "#/components/schemas/ProblemDetail")))
+	ResponseEntity<Void> deleteReport(
+		@PathVariable @Positive Long reportId,
+		@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal
+	);
+
 	@Operation(summary = "미사용 접수의 원본 삭제 요청",
 		description = "본인 소유의 파일 접수를 취소하고 원본 삭제를 예약합니다. "
 				+ "파싱 진행 중이거나 분석을 시작한 보고서는 409로 거절합니다. 등록 후 해당 접수로 분석을 시작할 수 없습니다. "

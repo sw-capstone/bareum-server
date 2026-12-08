@@ -44,6 +44,13 @@ public interface ReportIntakeRequestRepository extends JpaRepository<ReportIntak
 			""", nativeQuery = true)
 	List<Long> findOrphanCleanupIds(Instant now, long afterId, int batchSize);
 
+	@Query(value = """
+			select id from report_intake_request
+			where member_id = :memberId and report_id = :reportId and status = 'PROCESSING'
+			for update
+			""", nativeQuery = true)
+	List<Long> lockProcessingUpload(long memberId, long reportId);
+
 	boolean existsByReportIdAndStatus(Long reportId, ReportIntakeStatus status);
 
 	@Query(value = """
