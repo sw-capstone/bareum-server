@@ -6,10 +6,14 @@ import org.springframework.security.web.csrf.CsrfToken;
 import com.bareum.server.domain.auth.dto.request.EmailLoginRequest;
 import com.bareum.server.domain.auth.dto.request.GoogleLoginRequest;
 import com.bareum.server.domain.auth.dto.request.GoogleSignupRequest;
+import com.bareum.server.domain.auth.dto.request.PasswordChangeCodeRequest;
+import com.bareum.server.domain.auth.dto.request.PasswordChangeRequest;
 import com.bareum.server.domain.auth.dto.request.PasswordResetRequest;
 import com.bareum.server.domain.auth.dto.response.CsrfTokenResponse;
 import com.bareum.server.domain.auth.dto.response.CurrentUserResponse;
 import com.bareum.server.domain.auth.dto.response.EmailLoginResponse;
+import com.bareum.server.domain.auth.dto.response.EmailVerificationConfirmResponse;
+import com.bareum.server.domain.auth.dto.response.EmailVerificationDeliveryResponse;
 import com.bareum.server.domain.auth.dto.response.GoogleLoginResponse;
 import com.bareum.server.global.security.LoginPrincipal;
 
@@ -26,6 +30,45 @@ import jakarta.servlet.http.HttpServletRequest;
 
 @Tag(name = "Auth", description = "회원가입 및 인증")
 public interface AuthControllerDocs {
+	@Operation(summary = "계정 설정 - 본인 이메일로 비밀번호 변경 인증번호 발송",
+		description = "이메일·목적은 입력받지 않고 로그인한 본인과 PASSWORD_RESET으로 고정합니다. 202 응답의 Location으로 발송 상태를 조회합니다. 미인증은 CSRF 조건에 따라 401 또는 403, Google 전용은 400 AUTH-0003, 발송 제한은 429입니다.",
+		security = @SecurityRequirement(name = "bearerAuth"))
+	@ApiResponse(responseCode = "202",
+		description = "발송 접수",
+		content = @Content(schema = @Schema(implementation = EmailVerificationDeliveryResponse.class)))
+	ResponseEntity<EmailVerificationDeliveryResponse>
+			sendPasswordCode(@Parameter(hidden = true) LoginPrincipal principal);
+
+	@Operation(summary = "계정 설정 - 비밀번호 변경 인증번호 재발송",
+		description = "로그인한 본인의 최신 PASSWORD_RESET 요청만 재발송합니다. 기존 발송 간격·횟수·확인 실패 제한을 유지합니다.",
+		security = @SecurityRequirement(name = "bearerAuth"))
+	@ApiResponse(responseCode = "202",
+		description = "재발송 접수",
+		content = @Content(schema = @Schema(implementation = EmailVerificationDeliveryResponse.class)))
+	ResponseEntity<EmailVerificationDeliveryResponse>
+			resendPasswordCode(@Parameter(hidden = true) LoginPrincipal principal);
+
+	@Operation(summary = "계정 설정 - 비밀번호 변경 인증번호 확인",
+		description = "code만 전달합니다. 본인 이메일의 PASSWORD_RESET 인증번호를 확인하고 인증 완료 증명을 반환합니다. 잘못된 번호·만료는 400, 확인 실패 한도 초과는 429입니다.",
+		security = @SecurityRequirement(name = "bearerAuth"))
+	@ApiResponse(responseCode = "200",
+		description = "인증 완료 증명",
+		content = @Content(schema = @Schema(implementation = EmailVerificationConfirmResponse.class)))
+	ResponseEntity<EmailVerificationConfirmResponse>
+			confirmPasswordCode(@Parameter(hidden = true) LoginPrincipal principal, PasswordChangeCodeRequest request);
+
+	@Operation(summary = "계정 설정 - 비밀번호 변경",
+		description = "이메일·현재 비밀번호 없이 본인 이메일의 PASSWORD_RESET 증명과 새 password를 전달합니다. 현재와 동일하면 400 AUTH-0031이며 입력을 바꿔 재시도할 수 있습니다. 성공하면 모든 기존 로그인을 무효화하고 인증 쿠키를 삭제합니다. 프론트는 로그인 정보를 지우고 완료 안내 후 3초 뒤 로그인으로 이동합니다. 증명 무효·만료·재사용 또는 Google 전용 계정은 400입니다. Bearer와 CSRF가 모두 없으면 403, 유효한 CSRF만 있으면 401입니다.",
+		security = @SecurityRequirement(name = "bearerAuth"))
+	@ApiResponse(responseCode = "204", description = "변경 완료. 본문 없음", content = @Content)
+	@ApiResponse(responseCode = "400",
+		description = "입력 형식 검증 실패(COMMON-0002), 인증 증명 오류, Google 전용 계정 또는 현재 비밀번호와 동일",
+		content = @Content(mediaType = "application/problem+json",
+			schema = @Schema(ref = "#/components/schemas/BadRequestProblemDetail"),
+			examples = @ExampleObject(name = "ValidationFailed", ref = "#/components/examples/ValidationFailed")))
+	ResponseEntity<Void>
+			changePassword(@Parameter(hidden = true) LoginPrincipal principal, PasswordChangeRequest request);
+
 	@Operation(summary = "비밀번호 찾기 - 새 비밀번호 저장", description = """
 			AUTH-010. 로그인 없이 PASSWORD_RESET 인증 완료 증명을 본문에 전달합니다.
 			이메일은 대소문자를 구분하지 않습니다. Access·Refresh·CSRF 토큰은 필요하지 않습니다.
