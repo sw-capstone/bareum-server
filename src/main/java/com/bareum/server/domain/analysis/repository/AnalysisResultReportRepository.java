@@ -25,16 +25,20 @@ public interface AnalysisResultReportRepository extends Repository<AnalysisResul
 			join a.content c join c.report upload
 			""" + VISIBLE_TO_MEMBER;
 
-	@Query("""
-			select result.id, upload.id, a.id, f.filename, result.generatedAt
+	String VISIBLE_ITEMS = """
 			from AnalysisResultReport result join result.reportAnalysis a
 			join a.content c join c.report upload
 			join ReportFile f on f.report = upload
 			""" + VISIBLE_TO_MEMBER + """
 				and f.role = com.bareum.server.domain.report.enums.ReportFileRole.ORIGINAL
 				and locate(lower(:keyword), lower(f.filename)) > 0
-			""" + NEWEST_FIRST)
-	List<ResultReportItem> findVisibleItems(long memberId, String keyword);
+			""";
+
+	@Query("select count(result) " + VISIBLE_ITEMS)
+	long countVisibleItems(long memberId, String keyword);
+
+	@Query("select result.id, upload.id, a.id, f.filename, result.generatedAt " + VISIBLE_ITEMS + NEWEST_FIRST)
+	List<ResultReportItem> findVisibleItems(long memberId, String keyword, Pageable pageable);
 
 	@Query(VISIBLE_REPORTS + NEWEST_FIRST)
 	Slice<AnalysisResultReport> findVisibleByMemberId(long memberId, Pageable pageable);
