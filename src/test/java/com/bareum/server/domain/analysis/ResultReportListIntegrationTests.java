@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -72,7 +73,9 @@ class ResultReportListIntegrationTests {
 			jdbc.update("update report_analysis set status=? where id=?", state, unfinished.analysisId());
 		}
 
-		var items = list(null);
+		var visible = page(null, null);
+		assertThat(visible.required("totalPages").asInt()).isOne();
+		var items = visible.required("items");
 		assertThat(items.size()).isEqualTo(3);
 		assertThat(items.get(0).propertyNames()).containsExactlyInAnyOrder("resultReportId", "reportId", "analysisId",
 				"filename", "generatedAt");
@@ -93,12 +96,62 @@ class ResultReportListIntegrationTests {
 	}
 
 	@Test
-	void returnsEmptyItemsAndDoesNotTruncateLargeLists() throws Exception {
-		assertThat(list(null).size()).isZero();
-		for (int i = 0; i < 21; i++) {
-			report(owner, "계획서-" + i + ".pdf", GENERATED_AT);
+	void pagesFilteredResultsInStableOrderAndKeepsRequestedPageAfterDeletion() throws Exception {
+		var matches = new ArrayList<ResultReportItem>();
+		for (int i = 0; i < 9; i++) {
+			matches.add(report(owner, "계획서-" + i + ".pdf", GENERATED_AT));
+			report(owner, "별도-" + i + ".pdf", GENERATED_AT.plusSeconds(1));
 		}
-		assertThat(list("계획서").size()).isEqualTo(21);
+
+		var first = page("계획서", null);
+		assertThat(first.required("currentPage").asInt()).isOne();
+		assertThat(first.required("totalPages").asInt()).isEqualTo(2);
+		assertThat(json.convertValue(first.required("items"), ResultReportItem[].class))
+				.containsExactlyElementsOf(matches.reversed().subList(0, 8));
+
+		var last = page("계획서", 2);
+		assertThat(last.required("currentPage").asInt()).isEqualTo(2);
+		assertThat(last.required("totalPages").asInt()).isEqualTo(2);
+		assertThat(json.convertValue(last.required("items"), ResultReportItem[].class))
+				.containsExactly(matches.getFirst());
+
+		jdbc.update("update report set deleted_at=now() where id=?", matches.getFirst().reportId());
+		var remaining = page("계획서", 1);
+		assertThat(remaining.required("items")).isEqualTo(first.required("items"));
+		assertThat(remaining.required("totalPages").asInt()).isOne();
+
+		var removed = page("계획서", 2);
+		assertThat(removed.required("items").size()).isZero();
+		assertThat(removed.required("currentPage").asInt()).isEqualTo(2);
+		assertThat(removed.required("totalPages").asInt()).isOne();
+	}
+
+	@Test
+	void reportsEmptySearchAndOutOfRangePages() throws Exception {
+		var emptyArchive = page(null, null);
+		assertThat(emptyArchive.required("items").size()).isZero();
+		assertThat(emptyArchive.required("currentPage").asInt()).isOne();
+		assertThat(emptyArchive.required("totalPages").asInt()).isZero();
+
+		report(owner, "계획서.pdf", GENERATED_AT);
+		var empty = page("없는 파일", null);
+		assertThat(empty.required("items").size()).isZero();
+		assertThat(empty.required("currentPage").asInt()).isOne();
+		assertThat(empty.required("totalPages").asInt()).isZero();
+
+		var beyond = page(null, Integer.MAX_VALUE);
+		assertThat(beyond.required("items").size()).isZero();
+		assertThat(beyond.required("currentPage").asInt()).isEqualTo(Integer.MAX_VALUE);
+		assertThat(beyond.required("totalPages").asInt()).isOne();
+	}
+
+	@Test
+	void rejectsInvalidPageNumbers() throws Exception {
+		for (String invalid : List.of("0", "-1", "1.5", "abc")) {
+			mvc.perform(get(PATH).header("Authorization", "Bearer " + token).param("page", invalid))
+					.andExpect(status().isBadRequest())
+					.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+		}
 	}
 
 	@Test
@@ -109,16 +162,23 @@ class ResultReportListIntegrationTests {
 	}
 
 	private JsonNode list(String keyword) throws Exception {
+		return page(keyword, null).required("items");
+	}
+
+	private JsonNode page(String keyword, Integer page) throws Exception {
 		var request = get(PATH).header("Authorization", "Bearer " + token);
 		if (keyword != null) {
 			request.param("keyword", keyword);
 		}
+		if (page != null) {
+			request.param("page", page.toString());
+		}
 		var response = mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse();
 		var body = json.readTree(response.getContentAsByteArray());
-		assertThat(body.propertyNames()).containsExactly("items");
+		assertThat(body.propertyNames()).containsExactlyInAnyOrder("items", "currentPage", "totalPages");
 		var items = body.required("items");
 		assertThat(items.isArray()).isTrue();
-		return items;
+		return body;
 	}
 
 	private Member member() {

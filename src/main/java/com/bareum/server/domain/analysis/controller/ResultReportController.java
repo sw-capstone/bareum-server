@@ -14,7 +14,7 @@ public class ResultReportController implements ResultReportControllerDocs {
 	private final AnalysisResultService results;
 
 	@Override
-	public ResultReportListResponse list(String keyword, LoginPrincipal principal) {
-		return results.listReports(principal.memberId(), keyword);
+	public ResultReportListResponse list(String keyword, int page, LoginPrincipal principal) {
+		return results.listReports(principal.memberId(), keyword, page);
 	}
 }

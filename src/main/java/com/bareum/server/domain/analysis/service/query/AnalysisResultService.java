@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,6 +39,7 @@ import tools.jackson.databind.JsonNode;
 @Service
 @RequiredArgsConstructor
 public class AnalysisResultService {
+	private static final int REPORT_PAGE_SIZE = 8;
 	private static final List<AnalysisAreaCode> AREA_ORDER = List.of(AnalysisAreaCode.STRUCTURE,
 			AnalysisAreaCode.REGULATION, AnalysisAreaCode.EXPRESSION, AnalysisAreaCode.CONSISTENCY);
 	private final ReportAnalysisRepository analyses;
@@ -46,10 +48,15 @@ public class AnalysisResultService {
 	private final AnalysisResultReportRepository reports;
 	private final IssueDetailReader cards;
 
-	@Transactional(readOnly = true)
-	public ResultReportListResponse listReports(long memberId, String keyword) {
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+	public ResultReportListResponse listReports(long memberId, String keyword, int page) {
 		String search = keyword == null ? "" : keyword.strip();
-		return new ResultReportListResponse(reports.findVisibleItems(memberId, search));
+		long totalPages = Math.ceilDiv(reports.countVisibleItems(memberId, search), REPORT_PAGE_SIZE);
+		if (page > totalPages) {
+			return new ResultReportListResponse(List.of(), page, totalPages);
+		}
+		var items = reports.findVisibleItems(memberId, search, PageRequest.of(page - 1, REPORT_PAGE_SIZE));
+		return new ResultReportListResponse(items, page, totalPages);
 	}
 
 	// 조회 도중 리포트 생성이 끝나더라도 리포트 ID와 단계 상태를 같은 시점 기준으로 읽는다.
