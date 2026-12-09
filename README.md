@@ -1,36 +1,47 @@
-# bareum-server — 백엔드 서비스 저장소
+# 바름 백엔드 서버
 
-`sw-capstone/bareum-server`는 바름 서비스의 백엔드 API와 서버 운영 경계를 관리하는 저장소다. 인증·분석 작업·영속성·공개 API를 담당하며, AI 처리는 별도 `bareum-ai` 저장소에서 관리한다. 프론트엔드는 `bareum-web`에서 공개 계약을 소비한다.
+바름은 공공보고서의 구조, 규정, 표현, 문서 내부 정합성을 점검하는 서비스입니다. 사용자는 계획보고서나 결과보고서를 업로드하고, 점검에서 발견한 문제와 그 근거, 수정 제안을 확인할 수 있습니다.
 
-## 담당 범위
+`bareum-server`는 사용자 인증부터 보고서 접수, 분석 진행 상태 관리, 결과 리포트 조회까지 담당합니다. 문서 파싱과 AI 분석은 `bareum-ai`에 요청하고, 프론트엔드 `bareum-web`에 진행 상태와 결과를 제공합니다.
 
-- `packages/contracts/`: 형식이 확정되면 추가할 서버·프론트엔드 공유 계약 경로
-- 서버↔AI 계약도 관련 담당자가 합의한 뒤 같은 계약 관리 경로에 추가하고, 서버·AI의 제공자·소비자 테스트로 검증한다.
-- `src/main/`, `src/test/`: Spring Boot 애플리케이션 코드와 테스트
+## 주요 기능
 
-백엔드와 AI는 저장소를 분리해 관리한다. 영역 간 형식은 합의된 계약으로 연결하며, AI 결과의 근거와 안전 조건은 `bareum-ai`의 구현·검사 기준과 함께 검토한다.
+| 기능 | 설명 |
+| --- | --- |
+| 인증과 회원 관리 | 이메일 인증, 이메일 및 Google 로그인, 토큰 갱신, 회원 정보 관리 |
+| 보고서 접수 | PDF, HWPX, DOCX 파일 업로드와 PDF 미리보기 |
+| 분석 진행 | 분석 시작, 진행 상태 조회, 취소 및 재시도. 검사 실패 시 다시 분석하고, 리포트 생성만 실패한 경우에는 리포트만 다시 생성 |
+| 분석 결과 조회 | 종합 점수와 영역별 결과, 이슈별 판정 사유와 근거, 수정 제안 조회 |
+| 내 분석 기록 | 완료된 결과 리포트를 파일명으로 검색하고 최신순으로 조회. 리포트를 다시 열거나 업로드한 보고서와 연결된 기록을 함께 삭제 |
 
-## 서버 실행 환경
+## 인프라 구조
 
-Java 25, Spring Boot 4.1.1, Gradle Wrapper 9.7.1을 사용한다. Java 25와 로컬 PostgreSQL 환경을 준비한 뒤 `./gradlew check`로 포맷·테스트를 검사하고 `./gradlew bootRun`으로 실행한다. Pull Request의 서버 CI는 PostgreSQL 18 테스트 DB를 준비해 `check bootJar`와 이미지 검사를 실행하며, 같은 워크플로의 별도 job에서 Gitleaks를 검사한다.
+![바름 인프라 구조도. 가비아 DNS를 통한 서비스 접속, AWS 서울 리전의 서버와 저장소, GitHub Actions에서 EC2로 이어지는 배포 흐름](docs/architecture/assets/bareum-infrastructure.svg)
 
-Java 코드 포맷은 Spotless와 Eclipse 포맷터로 통일한다. `./gradlew spotlessCheck`로 검사하고 `./gradlew spotlessApply`로 자동 수정한다. 두 작업은 DB 없이 실행할 수 있다. 세부 규칙과 IntelliJ 사용 방법은 [Java 코드 포맷 안내](docs/guide/development-guide.md#java-코드-포맷)를 따른다.
+보고서를 업로드하면 Spring Boot가 원본을 비공개 S3 버킷에 저장합니다. PDF를 열 때는 브라우저가 Spring Boot에서 유효기간이 있는 서명된 URL을 발급받아 S3에서 직접 읽습니다.
 
-## 저장소 구조
+## 로컬 실행
 
-```text
-.github/        이슈·PR 템플릿과 CI
-docs/           기획·아키텍처·결정·개발 문서
-scripts/        로컬과 CI의 공통 실행 진입점
+Temurin JDK 25와 PostgreSQL을 준비합니다. 서버는 Spring Boot 4.1.1과 Gradle Wrapper 9.7.1을 사용하며, CI에서는 PostgreSQL 18로 테스트합니다.
+
+로컬 데이터베이스와 사용자를 만든 뒤, 저장소 루트에서 아래 명령을 실행합니다. DB 접속 정보는 로컬 환경에 맞게 변경합니다.
+
+```bash
+export DB_URL='jdbc:postgresql://localhost:5432/bareum'
+export DB_USERNAME='로컬_DB_사용자명'
+export DB_PASSWORD='로컬_DB_비밀번호'
+export EMAIL_VERIFICATION_HASH_SECRET="$(openssl rand -base64 32)"
+export EMAIL_VERIFICATION_OUTBOX_ENABLED=false
+
+./gradlew bootRun
 ```
 
-`packages/contracts/`는 서버와 다른 저장소가 공유할 계약이 확정되면 추가할 위치이며, 현재 구조에는 포함되지 않는다. 백엔드 실행 코드의 경로와 AI 저장소의 구현·평가 자산 경로는 각각 관련 결정 후 정한다.
+다른 터미널에서 `curl http://localhost:8080/health`를 실행해 `{"status":"ok"}`가 반환되면 [Scalar](http://localhost:8080/scalar)에서 API를 확인할 수 있습니다. 위 설정은 메일 발송을 끈 예시입니다. 파일 업로드와 분석까지 실행하려면 S3, 문서 파서, AI 서버 연결 설정이 필요합니다.
 
-각 디렉터리의 세부 책임과 경계는 [`docs/architecture/repository-structure.md`](docs/architecture/repository-structure.md)와 [`docs/architecture/repository-boundaries.md`](docs/architecture/repository-boundaries.md)를 기준으로 한다. 모델, 프레임워크, 세부 수치와 팀 역할은 확정된 기획문서와 팀 결정에 따라 반영한다.
+## API 및 개발 문서
 
-## 문서 안내
-
-- 저장소 구조: [`docs/architecture/repository-structure.md`](docs/architecture/repository-structure.md)
-- 아키텍처 경계: [`docs/architecture/repository-boundaries.md`](docs/architecture/repository-boundaries.md)
-- 개발 절차: [`docs/guide/development-guide.md`](docs/guide/development-guide.md)
-- 제품 기획·서비스 명세: [`docs/product/README.md`](docs/product/README.md)
+- [Scalar API 문서](http://localhost:8080/scalar) — 로컬 서버에서 API별 요청과 응답을 확인하고 직접 호출할 수 있습니다.
+- [API 계약](packages/contracts/) — 프론트엔드 및 AI 서버와 공유하는 OpenAPI와 JSON Schema를 확인할 수 있습니다.
+- [보고서 분석 흐름](docs/product/report-analysis-flow.md) — 업로드부터 결과 리포트 생성까지의 과정과 실패 시 처리 방식을 설명합니다.
+- [개발 가이드](docs/guide/development-guide.md) — 코드 포맷, 검증 방법, PR 작성 절차를 정리했습니다.
+- [배포 가이드](docs/guide/deployment-guide.md) — 환경변수 설정과 서버 배포 절차를 정리했습니다.
