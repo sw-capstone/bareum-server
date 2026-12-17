@@ -385,4 +385,14 @@ class GoogleIdTokenVerifierTests {
 			server.stop(0);
 		}
 	}
+
+	@Test
+	void withdrawalRequiresRecentlyIssuedGoogleTokenWithoutChangingLoginPolicy() throws Exception {
+		String old = signed(c -> c.issueTime(Date.from(NOW.minusSeconds(300))));
+		assertEquals(SUBJECT, verifier.verify(old).subject());
+		var failure = assertThrows(AuthException.class, () -> verifier.verifyRecent(old));
+		assertEquals(AuthErrorCode.INVALID_GOOGLE_AUTHENTICATION, failure.getBaseErrorCode());
+		assertEquals(SUBJECT,
+				verifier.verifyRecent(signed(c -> c.issueTime(Date.from(NOW.minusSeconds(299))))).subject());
+	}
 }

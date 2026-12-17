@@ -53,7 +53,7 @@ class EmailVerificationSendControllerTests {
 	}
 
 	@ParameterizedTest
-	@EnumSource(VerificationPurpose.class)
+	@EnumSource(value = VerificationPurpose.class, names = {"SIGNUP", "PASSWORD_RESET"})
 	void validRequestReturnsAcceptedPendingJob(VerificationPurpose purpose) throws Exception {
 		EmailVerificationRequest request = new EmailVerificationRequest(EMAIL, purpose);
 		when(service.send(request)).thenReturn(EmailVerificationDeliveryResponse

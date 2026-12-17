@@ -16,6 +16,9 @@ import com.bareum.server.domain.auth.dto.request.EmailVerificationConfirmRequest
 import com.bareum.server.domain.auth.dto.request.EmailVerificationRequest;
 import com.bareum.server.domain.auth.dto.response.EmailVerificationConfirmResponse;
 import com.bareum.server.domain.auth.dto.response.EmailVerificationDeliveryResponse;
+import com.bareum.server.domain.auth.enums.VerificationPurpose;
+import com.bareum.server.domain.auth.exception.AuthErrorCode;
+import com.bareum.server.domain.auth.exception.AuthException;
 import com.bareum.server.domain.auth.service.EmailVerificationConfirmService;
 import com.bareum.server.domain.auth.service.EmailVerificationDeliveryService;
 import com.bareum.server.domain.auth.service.EmailVerificationResendService;
@@ -37,6 +40,7 @@ public class EmailVerificationController implements EmailVerificationControllerD
 	public ResponseEntity<EmailVerificationDeliveryResponse> send(
 		@Valid @RequestBody EmailVerificationRequest request
 	) {
+		requirePublicPurpose(request.purpose());
 		return accepted(sendService.send(request));
 	}
 
@@ -51,6 +55,7 @@ public class EmailVerificationController implements EmailVerificationControllerD
 	public ResponseEntity<EmailVerificationConfirmResponse> confirm(
 		@Valid @RequestBody EmailVerificationConfirmRequest request
 	) {
+		requirePublicPurpose(request.purpose());
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(confirmService.confirm(request));
 	}
 
@@ -58,7 +63,14 @@ public class EmailVerificationController implements EmailVerificationControllerD
 	public ResponseEntity<EmailVerificationDeliveryResponse> resend(
 		@Valid @RequestBody EmailVerificationRequest request
 	) {
+		requirePublicPurpose(request.purpose());
 		return accepted(resendService.resend(request));
+	}
+
+	private void requirePublicPurpose(VerificationPurpose purpose) {
+		if (purpose == VerificationPurpose.ACCOUNT_WITHDRAWAL)
+			throw new AuthException(
+					AuthErrorCode.ACCESS_DENIED);
 	}
 
 	private ResponseEntity<EmailVerificationDeliveryResponse> accepted(EmailVerificationDeliveryResponse response) {

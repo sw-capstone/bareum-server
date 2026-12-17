@@ -71,7 +71,7 @@ public final class EmailVerificationProperties {
 			);
 		}
 
-		if (purpose == VerificationPurpose.PASSWORD_RESET
+		if (purpose != VerificationPurpose.SIGNUP
 				&& (passwordResetCodeTtlSeconds == null
 						|| passwordResetCodeTtlSeconds <= 0)) {
 			throw new AuthException(
@@ -85,7 +85,7 @@ public final class EmailVerificationProperties {
 
 		return switch (purpose) {
 			case SIGNUP -> signupCodeTtlSeconds;
-			case PASSWORD_RESET -> passwordResetCodeTtlSeconds;
+			case PASSWORD_RESET, ACCOUNT_WITHDRAWAL -> passwordResetCodeTtlSeconds;
 		};
 	}
 }

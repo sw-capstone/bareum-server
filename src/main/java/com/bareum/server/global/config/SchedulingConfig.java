@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
+import com.bareum.server.domain.member.job.MemberErasureJob;
 import com.bareum.server.domain.report.job.ReportIntakeMaintenanceJob;
 import com.bareum.server.domain.report.job.ReportIntakeRetentionJob;
 
@@ -18,7 +19,7 @@ public class SchedulingConfig {
 	@Configuration(proxyBeanMethods = false)
 	@ConditionalOnProperty(name = "report.intake.jobs.enabled", havingValue = "true", matchIfMissing = true)
 	@Import({
-		ReportIntakeMaintenanceJob.class, ReportIntakeRetentionJob.class
+		ReportIntakeMaintenanceJob.class, ReportIntakeRetentionJob.class, MemberErasureJob.class
 	})
 	static class ReportIntakeSchedulingConfig {
 		/** 원본 삭제가 복구나 기본 스케줄러의 다른 예약 작업을 막지 않도록 분리한다. */

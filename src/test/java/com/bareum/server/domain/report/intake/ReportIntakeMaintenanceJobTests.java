@@ -45,7 +45,7 @@ class ReportIntakeMaintenanceJobTests {
 			try {
 				context.refresh();
 				assertTrue(entered.await(3, TimeUnit.SECONDS));
-				assertEquals(3, context.getBean(ScheduledAnnotationBeanPostProcessor.class).getScheduledTasks().size());
+				assertEquals(4, context.getBean(ScheduledAnnotationBeanPostProcessor.class).getScheduledTasks().size());
 			} finally {
 				release.countDown();
 			}
@@ -137,6 +137,10 @@ class ReportIntakeMaintenanceJobTests {
 			scheduler.setThreadNamePrefix("test-default-scheduler-");
 			return scheduler;
 		});
+		context.registerBean(com.bareum.server.domain.member.repository.MemberErasureRepository.class,
+				() -> mock(com.bareum.server.domain.member.repository.MemberErasureRepository.class));
+		context.registerBean(com.bareum.server.domain.member.service.MemberErasureService.class,
+				() -> mock(com.bareum.server.domain.member.service.MemberErasureService.class));
 		context.register(TimeConfig.class, SchedulingConfig.class);
 	}
 

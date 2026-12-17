@@ -42,6 +42,15 @@ public class GoogleIdTokenVerifier {
 	}
 
 	public GoogleIdentity verify(String idToken) {
+		return verify(idToken, false);
+	}
+
+	/** 탈퇴에는 현재 Google 인증에서 5분 이내에 발급한 토큰만 사용한다. */
+	public GoogleIdentity verifyRecent(String idToken) {
+		return verify(idToken, true);
+	}
+
+	private GoogleIdentity verify(String idToken, boolean requireRecent) {
 		// 다른 기능의 기동을 막지 않지만 Client ID 누락 상태에서 인증을 허용하지 않습니다.
 		properties.allowedClientIds();
 		if (idToken == null || idToken.isBlank() || idToken.length() > 8192) {
@@ -49,6 +58,8 @@ public class GoogleIdTokenVerifier {
 		}
 		try {
 			Jwt jwt = decoder.decode(idToken);
+			if (requireRecent && !jwt.getIssuedAt().isAfter(clock.instant().minusSeconds(300)))
+				throw new AuthException(AuthErrorCode.INVALID_GOOGLE_AUTHENTICATION);
 			return new GoogleIdentity(
 					jwt.getSubject(),
 					jwt.getClaimAsString("email"),
