@@ -53,7 +53,7 @@ class EmailVerificationResendControllerTests {
 	}
 
 	@ParameterizedTest
-	@EnumSource(VerificationPurpose.class)
+	@EnumSource(value = VerificationPurpose.class, names = {"SIGNUP", "PASSWORD_RESET"})
 	void returnsPendingDeliveryWithoutCodeOrRecipient(VerificationPurpose purpose)
 			throws Exception {
 		EmailVerificationRequest request = new EmailVerificationRequest(EMAIL, purpose);

@@ -26,6 +26,21 @@ public class GoogleIdentityRepository {
 				});
 	}
 
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void replaceWithdrawalNonce(long memberId, String hash, Instant expiresAt) {
+		jdbc.update("""
+				INSERT INTO google_withdrawal_nonce(member_id, nonce_hash, expires_at) VALUES (?, ?, ?)
+				ON CONFLICT (member_id) DO UPDATE SET nonce_hash=EXCLUDED.nonce_hash, expires_at=EXCLUDED.expires_at
+				""", memberId, hash, Timestamp.from(expiresAt));
+	}
+
+	@Transactional(propagation = Propagation.MANDATORY)
+	public boolean consumeWithdrawalNonce(long memberId, String hash, Instant now) {
+		return jdbc.update("""
+				DELETE FROM google_withdrawal_nonce WHERE member_id=? AND nonce_hash=? AND expires_at>?
+				""", memberId, hash, Timestamp.from(now)) == 1;
+	}
+
 	public void replaceProof(String hash, String subject, String email, String name, Instant expiry, Instant now) {
 		jdbc.update("DELETE FROM google_signup_proof WHERE google_subject=?", subject);
 		jdbc.update("""

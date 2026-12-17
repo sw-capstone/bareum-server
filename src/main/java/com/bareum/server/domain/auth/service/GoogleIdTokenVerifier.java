@@ -1,6 +1,7 @@
 package com.bareum.server.domain.auth.service;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
 
@@ -18,6 +19,8 @@ import com.bareum.server.domain.auth.exception.AuthException;
 
 @Component
 public class GoogleIdTokenVerifier {
+
+	public static final Duration WITHDRAWAL_VALIDITY = Duration.ofMinutes(5);
 
 	private static final OAuth2Error INVALID_CLAIMS =
 			new OAuth2Error("invalid_token", "Invalid Google ID token claims", null);
@@ -42,18 +45,38 @@ public class GoogleIdTokenVerifier {
 	}
 
 	public GoogleIdentity verify(String idToken) {
+		Jwt jwt = decode(idToken);
+		return new GoogleIdentity(jwt.getSubject(), jwt.getClaimAsString("email"),
+				jwt.getClaimAsString("name"), jwt.getClaimAsString("hd"));
+	}
+
+	public WithdrawalProof verifyForWithdrawal(String idToken) {
+		Jwt jwt = decode(idToken);
+		if (!(jwt.getClaims().get("nonce") instanceof String nonce) || nonce.isBlank()
+				|| !jwt.getIssuedAt().isAfter(clock.instant().minus(WITHDRAWAL_VALIDITY))) {
+			throw new AuthException(AuthErrorCode.INVALID_GOOGLE_AUTHENTICATION);
+		}
+		return new WithdrawalProof(jwt.getSubject(), nonce);
+	}
+
+	public record WithdrawalProof(
+		String subject,
+		String nonce
+	) {
+		@Override
+		public String toString() {
+			return "WithdrawalProof[redacted]";
+		}
+	}
+
+	private Jwt decode(String idToken) {
 		// 다른 기능의 기동을 막지 않지만 Client ID 누락 상태에서 인증을 허용하지 않습니다.
 		properties.allowedClientIds();
 		if (idToken == null || idToken.isBlank() || idToken.length() > 8192) {
 			throw new AuthException(AuthErrorCode.INVALID_GOOGLE_AUTHENTICATION);
 		}
 		try {
-			Jwt jwt = decoder.decode(idToken);
-			return new GoogleIdentity(
-					jwt.getSubject(),
-					jwt.getClaimAsString("email"),
-					jwt.getClaimAsString("name"),
-					jwt.getClaimAsString("hd"));
+			return decoder.decode(idToken);
 		} catch (BadJwtException | IllegalArgumentException | ClassCastException exception) {
 			// 토큰 원문과 라이브러리의 예외 메시지를 업무 예외·로그에 전달하지 않습니다.
 			throw new AuthException(AuthErrorCode.INVALID_GOOGLE_AUTHENTICATION);

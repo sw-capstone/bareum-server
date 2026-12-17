@@ -76,6 +76,17 @@ public class Member extends BaseTimeEntity {
 		return status == MemberStatus.DELETED && withdrawnAt != null;
 	}
 
+	public void withdraw(Instant now) {
+		if (status != MemberStatus.ACTIVE || withdrawnAt != null)
+			throw new MemberException(MemberErrorCode.WITHDRAWAL_AUTHENTICATION_REQUIRED);
+		withdrawnAt = Objects.requireNonNull(now);
+		status = MemberStatus.DELETED;
+		email = "withdrawn-" + id + "@invalid";
+		name = "탈퇴 회원";
+		passwordHash = null;
+		withdrawnReason = null;
+	}
+
 	public void changeName(String name) {
 		this.name = name;
 	}
