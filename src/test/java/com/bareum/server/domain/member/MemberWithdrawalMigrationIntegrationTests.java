@@ -32,10 +32,10 @@ class MemberWithdrawalMigrationIntegrationTests {
 				member = addMember(schema);
 				before = jdbc.queryForMap("select * from " + schema + ".member where id=?", member);
 			}
-			var latest = migration(schema, "2026.12.16.22.00");
+			var latest = migration(schema, "2026.12.17.15.00");
 			var result = latest.migrate();
 			if (upgrade) {
-				assertEquals(1, result.migrationsExecuted);
+				assertEquals(2, result.migrationsExecuted);
 				assertEquals(before, jdbc.queryForMap("select * from " + schema + ".member where id=?", member));
 			} else {
 				member = addMember(schema);
@@ -49,7 +49,13 @@ class MemberWithdrawalMigrationIntegrationTests {
 					+ " values (?,?,'fixture@example.invalid','ACCOUNT_WITHDRAWAL','hash','v1',300,'SENT',now(),now(),now())",
 					UUID.randomUUID(), proof);
 			jdbc.update("insert into " + schema + ".member_erasure(member_id,requested_at) values (?,now())", member);
+			jdbc.update(
+					"insert into " + schema
+							+ ".google_withdrawal_nonce(member_id,nonce_hash,expires_at) values (?,?,now())",
+					member, "a".repeat(64));
 			jdbc.update("delete from " + schema + ".member where id=?", member);
+			assertEquals(0,
+					jdbc.queryForObject("select count(*) from " + schema + ".google_withdrawal_nonce", Integer.class));
 			assertEquals(0, jdbc.queryForObject("select count(*) from " + schema + ".member_erasure", Integer.class));
 			latest.validate();
 			assertEquals(0, latest.migrate().migrationsExecuted);

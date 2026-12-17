@@ -12,7 +12,7 @@
 | 이번 추가 정책 | 업로드·파싱·분석·결과 리포트 생성이 진행 중이면 탈퇴를 거절한다. 자동 취소 기능은 추가하지 않는다. |
 | 이번 추가 정책 | 탈퇴 처리 성공 후 즉시 재가입할 수 있다. 파일 파기가 진행 중이어도 새 회원 ID로 가입하며 이전 기록을 복원하거나 이전하지 않는다. 같은 Google 계정도 새로 가입할 수 있다. |
 | 이번 추가 정책 | 계정 접근 종료와 파기 예약을 완료한 시점에 성공 응답을 반환한다. 실제 S3 파기 완료와는 구분한다. 이메일·이름·비밀번호·인증 연결·약관 이력·문서 본문·분석 결과는 탈퇴 트랜잭션에서 파기한다. |
-| 구현 세부 기준 | Google ID Token은 발급 후 5분 이내인 토큰만 받는다. 이메일 인증번호·완료 증명의 유효시간은 기존 비밀번호 재설정 설정을 재사용하되 목적은 ACCOUNT_WITHDRAWAL로 분리한다. 별도 환경변수는 추가하지 않는다. |
+| 구현 세부 기준 | Google 탈퇴 시작 시 회원별 nonce를 발급한다. 가장 최근 nonce와 Google ID Token 모두 발급 후 5분 미만이어야 한다. 이메일 인증번호·완료 증명의 유효시간은 기존 비밀번호 재설정 설정을 재사용하되 목적은 ACCOUNT_WITHDRAWAL로 분리한다. 별도 환경변수는 추가하지 않는다. |
 
 이번 추가 정책은 기존 기획 원문의 확정 사항으로 소급해서 표시하지 않는다. 기존 Google 검증은 서명·issuer·audience·만료·email_verified를 그대로 검증하며, 탈퇴에서는 이메일 대신 연결된 sub가 일치해야 한다. 최근 토큰 발급 확인을 Google 비밀번호 직접 입력 보장으로 설명하지 않는다.
 
@@ -25,14 +25,17 @@
 | POST /api/v1/members/me/withdrawal/email-verification | 없음 | 202, 기존 발송 상태 응답 |
 | POST /api/v1/members/me/withdrawal/email-verification/resend | 없음 | 202, 기존 발송 상태 응답 |
 | POST /api/v1/members/me/withdrawal/email-verification/code | {"code":"123456"} | 200, verificationToken·expiresIn |
+| POST /api/v1/members/me/withdrawal/google-nonce | 없음 | 200, nonce·expiresIn(초) |
 | DELETE /api/v1/members/me | 이메일 계정: {"verificationToken":"…"} / Google 계정: {"idToken":"…"} | 204, 본문 없음 |
 
 - 최초 발송·재발송·실패 한도·대기 후 재인증은 기존 이메일 인증을 재사용한다. 공개 이메일 인증 API에서는 ACCOUNT_WITHDRAWAL을 거부한다.
 - 발송 상태는 응답 Location의 기존 deliveries API에서 확인한다. expiresIn의 단위는 초다.
+- Google 재인증 요청의 nonce에 발급받은 값을 그대로 전달한다. 최종 탈퇴 요청에는 Google이 서명한 ID Token만 전달한다. 재발급하면 다른 탭에서 받은 이전 nonce도 교체된다.
+- nonce는 회원 ID에 연결해 해시만 저장한다. 탈퇴 트랜잭션에서 유효시간과 해시를 확인하면서 소비하므로 MEMBER-0002로 거절된 경우 유효시간 내에 같은 ID Token으로 재시도할 수 있다.
 - 탈퇴 요청에는 두 인증 값 중 하나만 보낸다. 다른 목적·다른 회원·만료·소비된 증명은 거절한다.
 - MEMBER-0002/409: 진행 중인 작업이 있어 탈퇴 제한. 로그인·증명을 유지하며 작업 종료 후 재시도한다.
 - MEMBER-0003/400: 계정에 맞는 탈퇴 인증이 없거나 Google 연결이 불일치한다.
-- 이메일 증명 무효·만료는 AUTH-0007·AUTH-0013, Google 토큰 무효·오래된 토큰은 AUTH-0024를 사용한다.
+- 이메일 증명 무효·만료는 AUTH-0007·AUTH-0013, Google 토큰 무효·오래된 토큰·nonce 누락/불일치/만료는 AUTH-0024를 사용한다.
 - Google 전용 계정의 탈퇴 이메일 발송은 AUTH-0015/403으로 거절한다.
 - 최종 요청은 credentials: include로 호출한다. 성공 시 Refresh·CSRF 쿠키를 삭제하고 프론트 로그인 정보를 초기화한다.
 - 성공 응답은 계정 이용 종료와 파기 예약 완료를 의미한다. 파일 삭제 완료 조회 API는 이번 범위에 추가하지 않는다.

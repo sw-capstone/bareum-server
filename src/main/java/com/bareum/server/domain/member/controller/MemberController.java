@@ -19,6 +19,7 @@ import com.bareum.server.domain.auth.service.LoginCookieFactory;
 import com.bareum.server.domain.member.dto.request.MemberNameUpdateRequest;
 import com.bareum.server.domain.member.dto.request.MemberWithdrawalRequest;
 import com.bareum.server.domain.member.dto.request.WithdrawalCodeRequest;
+import com.bareum.server.domain.member.dto.response.GoogleWithdrawalNonceResponse;
 import com.bareum.server.domain.member.service.MemberProfileService;
 import com.bareum.server.domain.member.service.MemberWithdrawalService;
 import com.bareum.server.domain.member.service.MemberWithdrawalVerificationService;
@@ -67,6 +68,14 @@ public class MemberController implements MemberControllerDocs {
 		return ResponseEntity.ok()
 				.cacheControl(CacheControl.noStore())
 				.body(withdrawalVerification.confirm(principal.memberId(), request.code()));
+	}
+
+	@PostMapping("/me/withdrawal/google-nonce")
+	public ResponseEntity<GoogleWithdrawalNonceResponse>
+			issueGoogleNonce(@AuthenticationPrincipal LoginPrincipal principal) {
+		return ResponseEntity.ok()
+				.cacheControl(CacheControl.noStore())
+				.body(withdrawalVerification.issueGoogleNonce(principal.memberId()));
 	}
 
 	@DeleteMapping(value = "/me", consumes = "application/json")

@@ -388,11 +388,22 @@ class GoogleIdTokenVerifierTests {
 
 	@Test
 	void withdrawalRequiresRecentlyIssuedGoogleTokenWithoutChangingLoginPolicy() throws Exception {
-		String old = signed(c -> c.issueTime(Date.from(NOW.minusSeconds(300))));
+		String nonce = "test-withdrawal-nonce";
+		String old = signed(c -> c.issueTime(Date.from(NOW.minusSeconds(300))).claim("nonce", nonce));
 		assertEquals(SUBJECT, verifier.verify(old).subject());
-		var failure = assertThrows(AuthException.class, () -> verifier.verifyRecent(old));
+		var failure = assertThrows(AuthException.class, () -> verifier.verifyForWithdrawal(old));
 		assertEquals(AuthErrorCode.INVALID_GOOGLE_AUTHENTICATION, failure.getBaseErrorCode());
-		assertEquals(SUBJECT,
-				verifier.verifyRecent(signed(c -> c.issueTime(Date.from(NOW.minusSeconds(299))))).subject());
+		var proof = verifier
+				.verifyForWithdrawal(signed(c -> c.issueTime(Date.from(NOW.minusSeconds(299))).claim("nonce", nonce)));
+		assertEquals(SUBJECT, proof.subject());
+		assertEquals(nonce, proof.nonce());
+	}
+
+	@Test
+	void ordinarySignedLoginTokenIsAcceptedForLoginAndRejectedForWithdrawal() throws Exception {
+		String token = signed(c -> {});
+		assertEquals(SUBJECT, verifier.verify(token).subject());
+		var failure = assertThrows(AuthException.class, () -> verifier.verifyForWithdrawal(token));
+		assertEquals(AuthErrorCode.INVALID_GOOGLE_AUTHENTICATION, failure.getBaseErrorCode());
 	}
 }

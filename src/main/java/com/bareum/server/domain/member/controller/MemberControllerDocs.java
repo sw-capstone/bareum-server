@@ -7,6 +7,7 @@ import com.bareum.server.domain.auth.dto.response.EmailVerificationDeliveryRespo
 import com.bareum.server.domain.member.dto.request.MemberNameUpdateRequest;
 import com.bareum.server.domain.member.dto.request.MemberWithdrawalRequest;
 import com.bareum.server.domain.member.dto.request.WithdrawalCodeRequest;
+import com.bareum.server.domain.member.dto.response.GoogleWithdrawalNonceResponse;
 import com.bareum.server.global.security.LoginPrincipal;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -81,8 +82,14 @@ public interface MemberControllerDocs {
 		WithdrawalCodeRequest request
 	);
 
+	@Operation(summary = "Google 탈퇴 재인증용 nonce 발급",
+		description = "본문 없이 요청합니다. Google 인증 요청에 반환된 nonce를 전달합니다. 유효시간은 300초이며 다시 발급하면 이전 값은 만료됩니다.",
+		security = @SecurityRequirement(name = "bearerAuth"))
+	@ApiResponse(responseCode = "200", description = "nonce와 expiresIn(초)")
+	ResponseEntity<GoogleWithdrawalNonceResponse> issueGoogleNonce(@Parameter(hidden = true) LoginPrincipal principal);
+
 	@Operation(summary = "본인 인증 후 회원 탈퇴", description = """
-			이메일 계정은 탈퇴 전용 verificationToken, Google 계정은 현재 연결된 계정에서 새로 받은 idToken을 전달합니다.
+			이메일 계정은 탈퇴 전용 verificationToken, Google 계정은 현재 연결된 계정에서 탈퇴용 nonce로 발급받은 idToken을 전달합니다.
 			두 값 중 해당 인증 방식의 값 하나만 전달하며, Google 토큰은 발급 후 5분 이내여야 합니다.
 			최종 확인 팝업에서 동의한 뒤 호출합니다. 진행 중인 업로드·파싱·분석·리포트 생성이 있으면 거절합니다.
 			성공하면 기존 로그인을 무효화하고 Refresh·CSRF 쿠키를 삭제합니다. credentials: include로 호출합니다.
@@ -92,7 +99,8 @@ public interface MemberControllerDocs {
 			""", security = @SecurityRequirement(name = "bearerAuth"))
 	@ApiResponse(responseCode = "204", description = "탈퇴 처리 및 파기 예약 완료", content = @Content)
 	@ApiResponse(responseCode = "400", description = "본인 인증 방식·증명 무효(MEMBER-0003, AUTH-0007), 증명 만료(AUTH-0013)")
-	@ApiResponse(responseCode = "401", description = "로그인 무효(AUTH-0017) 또는 Google 인증 무효·오래된 토큰(AUTH-0024)")
+	@ApiResponse(responseCode = "401",
+		description = "로그인 무효(AUTH-0017) 또는 Google 인증 무효·오래된 토큰·nonce 불일치 또는 만료(AUTH-0024)")
 	@ApiResponse(responseCode = "409", description = "진행 중인 작업으로 탈퇴 제한(MEMBER-0002). 로그인과 인증 증명을 유지합니다.")
 	@ApiResponse(responseCode = "503", description = "Google 검증 설정 누락 또는 일시 장애(AUTH-0025, AUTH-0026)")
 	ResponseEntity<Void> withdraw(

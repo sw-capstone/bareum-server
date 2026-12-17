@@ -11,7 +11,8 @@ import com.bareum.server.domain.auth.exception.AuthException;
 import com.bareum.server.domain.auth.repository.GoogleIdentityRepository;
 import com.bareum.server.domain.auth.service.EmailVerificationProofValidator;
 import com.bareum.server.domain.auth.service.EmailVerificationRequestLock;
-import com.bareum.server.domain.auth.service.GoogleIdentity;
+import com.bareum.server.domain.auth.service.EmailVerificationTokenGenerator;
+import com.bareum.server.domain.auth.service.GoogleIdTokenVerifier.WithdrawalProof;
 import com.bareum.server.domain.member.entity.MemberErasure;
 import com.bareum.server.domain.member.enums.*;
 import com.bareum.server.domain.member.exception.*;
@@ -27,12 +28,13 @@ public class MemberWithdrawalTransaction {
 	private final GoogleIdentityRepository google;
 	private final EmailVerificationRequestLock emailLock;
 	private final EmailVerificationProofValidator proofs;
+	private final EmailVerificationTokenGenerator tokens;
 	private final MemberWithdrawalDataRepository data;
 	private final MemberErasureRepository erasures;
 	private final Clock clock;
 
 	@Transactional
-	public void withdraw(long memberId, String token, GoogleIdentity identity) {
+	public void withdraw(long memberId, String token, WithdrawalProof identity) {
 		// Google 가입과 동일하게 sub → email → member 순서로 잠근다.
 		String subject = connections.findGoogleSubject(memberId).orElse(null);
 		if (subject != null)
@@ -52,6 +54,8 @@ public class MemberWithdrawalTransaction {
 				|| !connections.existsByMember_IdAndProviderAndProviderUserIdAndUnlinkedAtIsNull(
 						memberId, OAuthProvider.GOOGLE, subject)) {
 			throw new MemberException(MemberErrorCode.WITHDRAWAL_AUTHENTICATION_REQUIRED);
+		} else if (!google.consumeWithdrawalNonce(memberId, tokens.hash(identity.nonce()), now)) {
+			throw new AuthException(AuthErrorCode.INVALID_GOOGLE_AUTHENTICATION);
 		}
 		data.lockDocuments(memberId);
 		if (data.hasUnfinishedWork(memberId))

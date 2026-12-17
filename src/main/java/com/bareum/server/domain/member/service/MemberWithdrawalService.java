@@ -19,7 +19,7 @@ public class MemberWithdrawalService {
 		if ((request.verificationToken() == null) == (request.idToken() == null))
 			throw new MemberException(MemberErrorCode.WITHDRAWAL_AUTHENTICATION_REQUIRED);
 		// 공개 키 조회 등 Google 네트워크 작업은 DB 트랜잭션 밖에서 끝낸다.
-		var identity = request.idToken() == null ? null : google.verifyRecent(request.idToken());
+		var identity = request.idToken() == null ? null : google.verifyForWithdrawal(request.idToken());
 		transaction.withdraw(memberId, request.verificationToken(), identity);
 	}
 }

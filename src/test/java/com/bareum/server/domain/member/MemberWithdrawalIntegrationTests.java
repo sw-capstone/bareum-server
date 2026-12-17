@@ -52,6 +52,7 @@ import tools.jackson.databind.json.JsonMapper;
 class MemberWithdrawalIntegrationTests {
 	private static final Instant NOW = Instant.parse("2026-12-16T12:00:00Z");
 	private static final String PATH = "/api/v1/members/me";
+	private static final String NONCE = PATH + "/withdrawal/google-nonce";
 	private static final String VERIFY = PATH + "/withdrawal/email-verification";
 	@Autowired
 	private MockMvc mvc;
@@ -300,25 +301,30 @@ class MemberWithdrawalIntegrationTests {
 		mvc.perform(post(VERIFY).header(HttpHeaders.AUTHORIZATION, bearer))
 				.andExpect(status().isForbidden())
 				.andExpect(jsonPath("$.code").value("AUTH-0015"));
-		when(google.verifyRecent("different")).thenReturn(new GoogleIdentity("other", owner.getEmail(), "test", null));
+		String nonce = issueNonce();
+		stubGoogleProof("different", "other", nonce);
 		problem(googleWithdraw("different"), 400, "MEMBER-0003");
 		assertTrue(members.existsByEmailIgnoreCase(owner.getEmail()));
-		when(google.verifyRecent("same"))
-				.thenReturn(new GoogleIdentity(subject, "changed@example.invalid", "test", null));
+		stubGoogleProof("same", subject, nonce);
 		assertEquals(204, googleWithdraw("same").getResponse().getStatus());
 		assertTrue(connections.findMemberId(OAuthProvider.GOOGLE, subject).isEmpty());
 		var rejoined = account(owner.getEmail(), true);
 		connections.saveAndFlush(MemberAuth.create(rejoined, OAuthProvider.GOOGLE, subject, rejoined.getEmail(), NOW));
+		assertEquals(0, count("google_withdrawal_nonce", "member_id", owner.getId()));
 		assertTrue(erasures.purge(owner.getId()));
 		assertEquals(rejoined.getId(), connections.findMemberId(OAuthProvider.GOOGLE, subject).orElseThrow());
 		mvc.perform(delete(PATH).header(HttpHeaders.AUTHORIZATION, bearer)
 				.contentType("application/json")
 				.content("{\"idToken\":\"same\"}")).andExpect(status().isUnauthorized());
+		bearer = bearer(rejoined);
+		issueNonce();
+		problem(googleWithdraw("same"), 401, "AUTH-0024");
 	}
 
 	@Test
 	void googleCredentialCannotWithdrawLocalAccountAndMissingOrDoubleProofIsRejected() throws Exception {
-		when(google.verifyRecent("google")).thenReturn(new GoogleIdentity("subject", member.getEmail(), "test", null));
+		problem(mvc.perform(post(NONCE).header(HttpHeaders.AUTHORIZATION, bearer)).andReturn(), 400, "MEMBER-0003");
+		stubGoogleProof("google", "subject", tokens.generate());
 		problem(googleWithdraw("google"), 400, "MEMBER-0003");
 		for (String body : List.of("{}",
 				"{\"idToken\":\"google\",\"verificationToken\":\"" + tokens.generate() + "\"}"))
@@ -326,6 +332,53 @@ class MemberWithdrawalIntegrationTests {
 					.contentType("application/json")
 					.content(body)).andReturn(), 400, "MEMBER-0003");
 		assertActive();
+	}
+
+	@Test
+	void googleWithdrawalRetriesWithSameCredentialOnceWorkEndsWithinValidity() throws Exception {
+		var owner = account(null, true);
+		String subject = UUID.randomUUID().toString();
+		connections.saveAndFlush(MemberAuth.create(owner, OAuthProvider.GOOGLE, subject, owner.getEmail(), NOW));
+		bearer = bearer(owner);
+		stubGoogleProof("retry", subject, issueNonce());
+		long running = analysis(upload(owner), "PROCESSING");
+		problem(googleWithdraw("retry"), 409, "MEMBER-0002");
+		assertTrue(sessions.authenticate(bearer.substring(7)).isPresent());
+		jdbc.update("update report_analysis set status='SUCCEEDED' where id=?", running);
+		when(clock.instant()).thenReturn(NOW.plusSeconds(299));
+		assertEquals(204, googleWithdraw("retry").getResponse().getStatus());
+		assertEquals(0, count("google_withdrawal_nonce", "member_id", owner.getId()));
+	}
+
+	@Test
+	void replacedAndExpiredWithdrawalNoncesRequireNewGoogleAuthentication() throws Exception {
+		var owner = account(null, true);
+		String subject = UUID.randomUUID().toString();
+		connections.saveAndFlush(MemberAuth.create(owner, OAuthProvider.GOOGLE, subject, owner.getEmail(), NOW));
+		bearer = bearer(owner);
+		stubGoogleProof("old", subject, issueNonce());
+		String latest = issueNonce();
+		stubGoogleProof("latest", subject, latest);
+		problem(googleWithdraw("old"), 401, "AUTH-0024");
+		assertEquals(tokens.hash(latest), jdbc.queryForObject(
+				"select nonce_hash from google_withdrawal_nonce where member_id=?", String.class, owner.getId()));
+		when(clock.instant()).thenReturn(NOW.plusSeconds(300));
+		problem(googleWithdraw("latest"), 401, "AUTH-0024");
+		stubGoogleProof("fresh", subject, issueNonce());
+		assertEquals(204, googleWithdraw("fresh").getResponse().getStatus());
+	}
+
+	private void stubGoogleProof(String token, String subject, String nonce) {
+		when(google.verifyForWithdrawal(token)).thenReturn(new GoogleIdTokenVerifier.WithdrawalProof(subject, nonce));
+	}
+
+	private String issueNonce() throws Exception {
+		var result = mvc.perform(post(NONCE).header(HttpHeaders.AUTHORIZATION, bearer))
+				.andExpect(status().isOk())
+				.andExpect(header().string("Cache-Control", "no-store"))
+				.andExpect(jsonPath("$.expiresIn").value(300))
+				.andReturn();
+		return mapper.readTree(result.getResponse().getContentAsByteArray()).path("nonce").asString();
 	}
 
 	@Test
@@ -348,12 +401,14 @@ class MemberWithdrawalIntegrationTests {
 	}
 
 	@Test
-	void apiRequiresAuthenticationAndDocumentsAllFourEndpoints() throws Exception {
+	void apiRequiresAuthenticationAndDocumentsWithdrawalEndpoints() throws Exception {
 		mvc.perform(delete(PATH).contentType("application/json").content("{}")).andExpect(status().isForbidden());
+		mvc.perform(post(NONCE)).andExpect(status().isForbidden());
 		mvc.perform(post(VERIFY)).andExpect(status().isForbidden());
 		var spec = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn();
 		var paths = mapper.readTree(spec.getResponse().getContentAsString()).path("paths");
 		assertTrue(paths.path(PATH).has("delete"));
+		assertTrue(paths.path(NONCE).has("post"));
 		assertTrue(paths.path(VERIFY).has("post"));
 		assertTrue(paths.path(VERIFY + "/resend").has("post"));
 		assertTrue(paths.path(VERIFY + "/code").has("post"));
