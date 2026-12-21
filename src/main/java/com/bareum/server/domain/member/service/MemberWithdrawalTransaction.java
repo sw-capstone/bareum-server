@@ -55,7 +55,7 @@ public class MemberWithdrawalTransaction {
 						memberId, OAuthProvider.GOOGLE, subject)) {
 			throw new MemberException(MemberErrorCode.WITHDRAWAL_AUTHENTICATION_REQUIRED);
 		} else if (!google.consumeWithdrawalNonce(memberId, tokens.hash(identity.nonce()), now)) {
-			throw new AuthException(AuthErrorCode.INVALID_GOOGLE_AUTHENTICATION);
+			throw new MemberException(MemberErrorCode.WITHDRAWAL_AUTHENTICATION_REQUIRED);
 		}
 		data.lockDocuments(memberId);
 		if (data.hasUnfinishedWork(memberId))

@@ -26,6 +26,8 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import com.bareum.server.domain.auth.entity.EmailVerification;
 import com.bareum.server.domain.auth.enums.VerificationPurpose;
+import com.bareum.server.domain.auth.exception.AuthErrorCode;
+import com.bareum.server.domain.auth.exception.AuthException;
 import com.bareum.server.domain.auth.repository.EmailVerificationRepository;
 import com.bareum.server.domain.auth.service.*;
 import com.bareum.server.domain.member.entity.*;
@@ -235,6 +237,22 @@ class MemberWithdrawalIntegrationTests {
 	@Test
 	void storageFailureKeepsCleanupPendingAndOldCleanupCannotDeleteRejoinedAccount() throws Exception {
 		long report = upload(member);
+		long attempt = jdbc.queryForObject(
+				"""
+						insert into report_parse_attempt(report_id, process_status, produced_content_id, extraction_quality, started_at, completed_at)
+						select report_id, 'SUCCEEDED', id, 'COMPLETE', ?, ? from report_content where report_id=?
+						returning id
+						""",
+				Long.class, Timestamp.from(NOW.minusSeconds(1)), Timestamp.from(NOW), report);
+		long intake = jdbc.queryForObject(
+				"""
+						insert into report_intake_request(member_id, request_key, request_fingerprint, status, requested_at,
+						    processing_deadline_at, report_id, parse_attempt_id, response_status, response_body, completed_at, expires_at)
+						values (?, ?, ?, 'SUCCEEDED', ?, ?, ?, ?, 201, '{}', ?, ?) returning id
+						""",
+				Long.class, member.getId(), UUID.randomUUID(), "a".repeat(64),
+				Timestamp.from(NOW.minusSeconds(2)), Timestamp.from(NOW.plusSeconds(300)), report, attempt,
+				Timestamp.from(NOW), Timestamp.from(NOW.plusSeconds(86400)));
 		long analysis = analysis(report, "SUCCEEDED");
 		addResults(analysis);
 		String key = jdbc.queryForObject("select object_key from report_file where report_id=?", String.class, report);
@@ -242,6 +260,8 @@ class MemberWithdrawalIntegrationTests {
 				.when(store)
 				.delete(key, "version-1");
 		assertEquals(204, withdraw(proof(member, VerificationPurpose.ACCOUNT_WITHDRAWAL)).getResponse().getStatus());
+		assertEquals(0, count("report_intake_request", "id", intake));
+		assertEquals(0, count("report_parse_attempt", "id", attempt));
 		assertEquals(0, count("report_content", "report_id", report));
 		assertEquals(0, count("report_analysis", "id", analysis));
 		assertEquals("deleted",
@@ -256,6 +276,9 @@ class MemberWithdrawalIntegrationTests {
 		assertEquals(1, count("member_erasure", "member_id", member.getId()));
 		maintenance.deleteSources();
 		assertTrue(erasures.purge(member.getId()));
+		assertFalse(members.existsById(member.getId()));
+		assertEquals(0, count("report_file", "report_id", report));
+		assertEquals(0, count("report", "id", report));
 		assertTrue(members.existsById(rejoined.getId()));
 		assertEquals(1, count("report", "id", newReport));
 		assertEquals(1, count("email_verification", "email", rejoined.getEmail()));
@@ -313,12 +336,10 @@ class MemberWithdrawalIntegrationTests {
 		assertEquals(0, count("google_withdrawal_nonce", "member_id", owner.getId()));
 		assertTrue(erasures.purge(owner.getId()));
 		assertEquals(rejoined.getId(), connections.findMemberId(OAuthProvider.GOOGLE, subject).orElseThrow());
-		mvc.perform(delete(PATH).header(HttpHeaders.AUTHORIZATION, bearer)
-				.contentType("application/json")
-				.content("{\"idToken\":\"same\"}")).andExpect(status().isUnauthorized());
+		problem(googleWithdraw("same"), 401, "AUTH-0017");
 		bearer = bearer(rejoined);
 		issueNonce();
-		problem(googleWithdraw("same"), 401, "AUTH-0024");
+		problem(googleWithdraw("same"), 400, "MEMBER-0003");
 	}
 
 	@Test
@@ -351,6 +372,17 @@ class MemberWithdrawalIntegrationTests {
 	}
 
 	@Test
+	void invalidGoogleProofKeepsLoginAndVerificationOutageKeepsItsStatus() throws Exception {
+		when(google.verifyForWithdrawal("invalid"))
+				.thenThrow(new AuthException(AuthErrorCode.INVALID_GOOGLE_AUTHENTICATION));
+		when(google.verifyForWithdrawal("unavailable"))
+				.thenThrow(new AuthException(AuthErrorCode.GOOGLE_AUTHENTICATION_UNAVAILABLE));
+		problem(googleWithdraw("invalid"), 400, "MEMBER-0003");
+		problem(googleWithdraw("unavailable"), 503, "AUTH-0026");
+		assertActive();
+	}
+
+	@Test
 	void replacedAndExpiredWithdrawalNoncesRequireNewGoogleAuthentication() throws Exception {
 		var owner = account(null, true);
 		String subject = UUID.randomUUID().toString();
@@ -359,11 +391,12 @@ class MemberWithdrawalIntegrationTests {
 		stubGoogleProof("old", subject, issueNonce());
 		String latest = issueNonce();
 		stubGoogleProof("latest", subject, latest);
-		problem(googleWithdraw("old"), 401, "AUTH-0024");
+		problem(googleWithdraw("old"), 400, "MEMBER-0003");
 		assertEquals(tokens.hash(latest), jdbc.queryForObject(
 				"select nonce_hash from google_withdrawal_nonce where member_id=?", String.class, owner.getId()));
 		when(clock.instant()).thenReturn(NOW.plusSeconds(300));
-		problem(googleWithdraw("latest"), 401, "AUTH-0024");
+		problem(googleWithdraw("latest"), 400, "MEMBER-0003");
+		assertTrue(sessions.authenticate(bearer.substring(7)).isPresent());
 		stubGoogleProof("fresh", subject, issueNonce());
 		assertEquals(204, googleWithdraw("fresh").getResponse().getStatus());
 	}
@@ -408,10 +441,17 @@ class MemberWithdrawalIntegrationTests {
 		var spec = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn();
 		var paths = mapper.readTree(spec.getResponse().getContentAsString()).path("paths");
 		assertTrue(paths.path(PATH).has("delete"));
-		assertTrue(paths.path(NONCE).has("post"));
-		assertTrue(paths.path(VERIFY).has("post"));
-		assertTrue(paths.path(VERIFY + "/resend").has("post"));
-		assertTrue(paths.path(VERIFY + "/code").has("post"));
+		assertResponses(paths.path(NONCE).path("post").path("responses"), "200", "400", "401", "403");
+		assertResponses(paths.path(VERIFY).path("post").path("responses"), "202", "401", "403", "429", "503");
+		assertResponses(paths.path(VERIFY + "/resend").path("post").path("responses"), "202", "400", "401", "403",
+				"429", "500", "503");
+		assertResponses(paths.path(VERIFY + "/code").path("post").path("responses"), "200", "400", "401", "403", "409",
+				"429");
+	}
+
+	private void assertResponses(tools.jackson.databind.JsonNode responses, String... codes) {
+		for (String code : codes)
+			assertTrue(responses.has(code), () -> "Missing OpenAPI response " + code);
 	}
 
 	private MvcResult withdraw(String proof) throws Exception {

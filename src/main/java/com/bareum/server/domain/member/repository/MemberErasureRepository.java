@@ -9,6 +9,6 @@ import org.springframework.data.jpa.repository.Query;
 import com.bareum.server.domain.member.entity.MemberErasure;
 
 public interface MemberErasureRepository extends JpaRepository<MemberErasure, Long> {
-	@Query("select e.memberId from MemberErasure e where e.memberId > :afterId order by e.memberId")
-	List<Long> pendingIds(long afterId, Pageable page);
+	@Query("select e from MemberErasure e where e.memberId > :afterId order by e.memberId")
+	List<MemberErasure> pendingAfter(long afterId, Pageable page);
 }
