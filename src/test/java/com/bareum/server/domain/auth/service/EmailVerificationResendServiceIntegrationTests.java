@@ -467,7 +467,7 @@ class EmailVerificationResendServiceIntegrationTests {
 	@ParameterizedTest
 	@EnumSource(VerificationPurpose.class)
 	void repeatedHistoricalCodeCannotReviveEarlierDeliveryIds(VerificationPurpose purpose) {
-		if (purpose == VerificationPurpose.PASSWORD_RESET) {
+		if (purpose != VerificationPurpose.SIGNUP) {
 			members.saveAndFlush(Member.createLocal(email, "test", "password-hash"));
 		}
 		var request = new EmailVerificationRequest(email, purpose);

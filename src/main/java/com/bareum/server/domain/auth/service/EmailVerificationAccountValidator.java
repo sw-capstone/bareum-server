@@ -34,7 +34,7 @@ public class EmailVerificationAccountValidator {
 				checkSignup(email);
 				yield email;
 			}
-			case PASSWORD_RESET -> registeredPasswordResetEmail(email);
+			case PASSWORD_RESET, ACCOUNT_WITHDRAWAL -> registeredPasswordResetEmail(email);
 		};
 	}
 

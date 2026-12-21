@@ -56,6 +56,7 @@ public class SmtpEmailVerificationMailSender
 		String action = switch (purpose) {
 			case SIGNUP -> "회원가입";
 			case PASSWORD_RESET -> "비밀번호 재설정";
+			case ACCOUNT_WITHDRAWAL -> "회원 탈퇴";
 		};
 
 		SimpleMailMessage message = new SimpleMailMessage();
