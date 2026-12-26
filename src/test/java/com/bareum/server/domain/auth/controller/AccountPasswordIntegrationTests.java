@@ -112,7 +112,7 @@ class AccountPasswordIntegrationTests {
 	@Test
 	void fixesEveryStepToTheLoggedInAccountAndEndsAllItsLoginsAfterSuccess() throws Exception {
 		var other = account(false);
-		var original = login.login(new EmailLoginRequest(member.getEmail(), OLD, null));
+		var original = login.login(new EmailLoginRequest(member.getEmail(), OLD, true));
 		access = original.accessToken();
 		var otherLogin = login.login(new EmailLoginRequest(other.getEmail(), OLD, null));
 		var sent = call("POST", VERIFY,

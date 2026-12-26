@@ -213,6 +213,20 @@ class TokenRenewIntegrationTests {
 	}
 
 	@Test
+	void rememberedSessionRenewsBeyondEightHoursAndKeepsOriginalExpiry() throws Exception {
+		var original = login.login(new EmailLoginRequest(email, PASSWORD, true));
+		when(clock.instant()).thenReturn(NOW.plusSeconds(86400));
+		var response = renew(original.refreshToken(), csrf());
+		assertEquals(200, response.statusCode(), response.body());
+		assertEquals(900, json(response).path("expiresIn").asInt());
+		assertEquals(518400, json(response).path("sessionExpiresIn").asInt());
+		assertTrue(response.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age=518400"));
+
+		when(clock.instant()).thenReturn(original.sessionExpiresAt());
+		assertEquals(401, renew(refresh(response), csrf()).statusCode());
+	}
+
+	@Test
 	void successfulRenewalRotatesBothTokensStoresOnlyHashesAndPreservesAbsoluteExpiry()
 			throws Exception {
 		var original = issue();

@@ -15,6 +15,7 @@ public class EmailLoginService {
 
 	public LoginSessionService.IssuedLogin login(EmailLoginRequest request) {
 		limiter.reserve(request.email());
-		return sessions.issue(credentials.validateMember(request.email(), request.password()));
+		return sessions.issue(credentials.validateMember(request.email(), request.password()),
+				Boolean.TRUE.equals(request.keepSignedIn()));
 	}
 }

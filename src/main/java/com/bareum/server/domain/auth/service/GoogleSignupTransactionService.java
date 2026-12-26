@@ -73,7 +73,7 @@ public class GoogleSignupTransactionService {
 						.toList());
 		if (!identities.consumeProof(hash, clock.instant()))
 			throw invalid();
-		return sessions.issueForLockedMember(member);
+		return sessions.issueForLockedMember(member, Boolean.TRUE.equals(request.keepSignedIn()));
 	}
 
 	private AuthException invalid() {

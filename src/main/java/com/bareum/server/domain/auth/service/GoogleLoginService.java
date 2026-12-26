@@ -16,11 +16,11 @@ public class GoogleLoginService {
 	private final GoogleLoginTransactionService accounts;
 	private final LoginAttemptLimiter limiter;
 
-	public GoogleLoginTransactionService.Result login(String idToken) {
+	public GoogleLoginTransactionService.Result login(String idToken, boolean keepSignedIn) {
 		var identity = verifier.verify(idToken);
 		try {
 			limiter.reserve(identity.email());
-			return accounts.resolve(identity);
+			return accounts.resolve(identity, keepSignedIn);
 		} catch (DataAccessException | TransactionException failure) {
 			throw new AuthException(AuthErrorCode.LOGIN_SERVICE_UNAVAILABLE);
 		}

@@ -114,7 +114,7 @@ class GoogleLoginHttpTests {
 		String access = java.util.UUID.randomUUID().toString(),
 				refresh = java.util.UUID.randomUUID().toString();
 		Instant now = Instant.now();
-		when(service.login(TOKEN))
+		when(service.login(TOKEN, false))
 				.thenReturn(
 						new GoogleLoginTransactionService.Result(
 								new LoginSessionService.IssuedLogin(
@@ -144,7 +144,7 @@ class GoogleLoginHttpTests {
 	@Test
 	void signupResponseDoesNotIssueLoginCredentials() throws Exception {
 		String proof = new GoogleSignupTokenGenerator().generate();
-		when(service.login(TOKEN))
+		when(service.login(TOKEN, false))
 				.thenReturn(
 						new GoogleLoginTransactionService.Result(
 								null, proof, Instant.now().plusSeconds(600)));
@@ -250,7 +250,7 @@ class GoogleLoginHttpTests {
 				AuthErrorCode.LOGIN_SERVICE_UNAVAILABLE,
 				AuthErrorCode.LOGIN_REQUEST_LIMIT_EXCEEDED,
 				AuthErrorCode.LOGIN_ACCOUNT_RESTRICTED)) {
-			when(service.login(TOKEN)).thenThrow(new AuthException(code));
+			when(service.login(TOKEN, false)).thenThrow(new AuthException(code));
 			var response = post(body());
 			assertEquals(code.getHttpStatus().value(), response.statusCode());
 			assertEquals(code.getCode(), json(response).path("code").asString());

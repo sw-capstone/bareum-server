@@ -340,7 +340,7 @@ class EmailLoginIntegrationTests {
 			"{}",
 			"{\"email\":\"invalid\",\"password\":\"a\"}",
 			"{\"email\":\"a@example.invalid\",\"password\":\"\"}",
-			"{\"email\":\"a@example.invalid\",\"password\":\"a\",\"keepSignedIn\":true}",
+			"{\"email\":\"a@example.invalid\",\"password\":\"a\",\"keepSignedIn\":{}}",
 			"{broken"
 		})
 	void invalidRequestsReturnDocumented400WithoutCookie(String body) throws Exception {
@@ -355,6 +355,16 @@ class EmailLoginIntegrationTests {
 										|| cookie.startsWith("JSESSIONID=")));
 		assertTrue(json(response).has("code"));
 		assertFalse(response.body().contains("keepSignedIn\":true"));
+	}
+
+	@Test
+	void rememberedEmailLoginIssuesSevenDaySession() throws Exception {
+		var response = request("POST", "/api/v1/auth/login/email", mapper.writeValueAsString(
+				Map.of("email", email, "password", PASSWORD, "keepSignedIn", true)));
+		assertEquals(200, response.statusCode(), response.body());
+		assertEquals(900, json(response).path("expiresIn").asInt());
+		assertEquals(604800, json(response).path("sessionExpiresIn").asInt());
+		assertTrue(response.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age=604800"));
 	}
 
 	@Test
