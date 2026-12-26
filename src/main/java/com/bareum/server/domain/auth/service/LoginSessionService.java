@@ -1,6 +1,7 @@
 package com.bareum.server.domain.auth.service;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -19,6 +20,8 @@ import com.bareum.server.global.security.LoginPrincipal;
 
 @Service
 public class LoginSessionService {
+	private static final Duration REMEMBERED_SESSION_TTL = Duration.ofDays(7);
+
 	private final LoginSessionRepository repository;
 	private final LoginTokenGenerator tokens;
 	private final LoginJwtService jwt;
@@ -41,21 +44,27 @@ public class LoginSessionService {
 
 	@Transactional
 	public IssuedLogin issue(EmailLoginCredentialService.ValidatedMember validated) {
+		return issue(validated, false);
+	}
+
+	@Transactional
+	public IssuedLogin issue(EmailLoginCredentialService.ValidatedMember validated, boolean keepSignedIn) {
 		var member = repository.findMemberForUpdate(validated.memberId())
 				.filter(m -> m.getStatus() == MemberStatus.ACTIVE && m.getWithdrawnAt() == null
 						&& m.getSignupMethod() == SignupMethod.LOCAL)
 				.orElseThrow(() -> new AuthException(AuthErrorCode.LOGIN_ACCOUNT_RESTRICTED));
 		if (!member.getPasswordHash().equals(validated.passwordHash()))
 			throw new AuthException(AuthErrorCode.INVALID_LOGIN_CREDENTIALS);
-		return issueForLockedMember(member);
+		return issueForLockedMember(member, keepSignedIn);
 	}
 
 	// 호출자는 같은 트랜잭션에서 기존 회원 행을 잠그고 상태·인증 수단을 확인하거나 신규 회원 행을 삽입해야 합니다.
-	IssuedLogin issueForLockedMember(Member member) {
+	IssuedLogin issueForLockedMember(Member member, boolean keepSignedIn) {
 		long memberId = member.getId();
 		Instant now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
 		Instant accessExpiry = now.plusSeconds(properties.accessTtlSeconds());
-		Instant sessionExpiry = now.plusSeconds(properties.sessionTtlSeconds());
+		Instant sessionExpiry = keepSignedIn ? now.plus(REMEMBERED_SESSION_TTL)
+				: now.plusSeconds(properties.sessionTtlSeconds());
 		UUID family = UUID.randomUUID();
 		String refresh = jwt.issue("refresh", memberId, family, now, sessionExpiry, member.getPasswordVersion());
 		repository.replaceRefresh(memberId, family, tokens.hash("refresh", refresh), sessionExpiry, now);

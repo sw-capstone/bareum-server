@@ -63,7 +63,7 @@ class LoginPolicyTests {
 	}
 
 	@Test
-	void legacyPasswordsArePreservedButUnsupportedRememberMeIsRejected() {
+	void legacyPasswordsArePreservedAndRememberedLoginIsAccepted() {
 		try (var factory = Validation.buildDefaultValidatorFactory()) {
 			var validator = factory.getValidator();
 			assertTrue(
@@ -74,7 +74,7 @@ class LoginPolicyTests {
 					validator
 							.validate(new EmailLoginRequest("a@example.invalid", "legacy", false))
 							.isEmpty());
-			assertFalse(
+			assertTrue(
 					validator
 							.validate(new EmailLoginRequest("a@example.invalid", "legacy", true))
 							.isEmpty());

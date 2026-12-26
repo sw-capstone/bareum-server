@@ -113,7 +113,7 @@ class MemberWithdrawalIntegrationTests {
 	void emailFlowUsesCurrentAccountAndWithdrawalPurposeAndEndsAllOldSessions() throws Exception {
 		var other = account(null, false);
 		var login = sessions
-				.issue(new EmailLoginCredentialService.ValidatedMember(member.getId(), member.getPasswordHash()));
+				.issue(new EmailLoginCredentialService.ValidatedMember(member.getId(), member.getPasswordHash()), true);
 		bearer = "Bearer " + login.accessToken();
 		var sent = mvc.perform(post(VERIFY).header(HttpHeaders.AUTHORIZATION, bearer)
 				.contentType("application/json")

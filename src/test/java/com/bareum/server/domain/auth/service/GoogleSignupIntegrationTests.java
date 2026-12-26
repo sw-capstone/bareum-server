@@ -131,7 +131,7 @@ class GoogleSignupIntegrationTests {
 	private String issue(GoogleIdentity value) {
 		String idToken = "fixture-" + value.subject();
 		when(verifier.verify(idToken)).thenReturn(value);
-		return login.login(idToken).signupToken();
+		return login.login(idToken, false).signupToken();
 	}
 
 	@AfterEach
@@ -163,7 +163,7 @@ class GoogleSignupIntegrationTests {
 	}
 
 	private GoogleSignupRequest input() {
-		return new GoogleSignupRequest(proof, agreements);
+		return new GoogleSignupRequest(proof, agreements, null);
 	}
 
 	@Test
@@ -256,6 +256,16 @@ class GoogleSignupIntegrationTests {
 	}
 
 	@Test
+	void signupUsesRememberedSessionSelectionFromRequest() throws Exception {
+		var request = input();
+		var response =
+				post(mapper.writeValueAsString(new GoogleSignupRequest(request.signupToken(), agreements, true)));
+		assertEquals(201, response.statusCode(), response.body());
+		assertEquals(604800, json(response).path("sessionExpiresIn").asInt());
+		assertTrue(response.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age=604800"));
+	}
+
+	@Test
 	void signupCreatesVerifiedProfileGoogleLinkAllConsentsAndCommonSessionAtomically()
 			throws Exception {
 		var response = post(body());
@@ -327,7 +337,7 @@ class GoogleSignupIntegrationTests {
 				request("POST", "/api/v1/auth/logout", null, protection.toArray(String[]::new))
 						.statusCode());
 		assertTrue(sessions.authenticate(rotated.accessToken()).isEmpty());
-		var again = login.login("fixture-" + identity.subject());
+		var again = login.login("fixture-" + identity.subject(), false);
 		assertNotNull(again.login());
 		assertNull(again.signupToken());
 		assertEquals(
@@ -360,7 +370,7 @@ class GoogleSignupIntegrationTests {
 			value = java.util.UUID.randomUUID().toString();
 		authError(
 				AuthErrorCode.INVALID_GOOGLE_SIGNUP_PROOF,
-				new GoogleSignupRequest(value, agreements));
+				new GoogleSignupRequest(value, agreements, null));
 		unchanged();
 	}
 
@@ -368,7 +378,7 @@ class GoogleSignupIntegrationTests {
 	void nullProofIsInvalidForServiceCalls() {
 		authError(
 				AuthErrorCode.INVALID_GOOGLE_SIGNUP_PROOF,
-				new GoogleSignupRequest(null, agreements));
+				new GoogleSignupRequest(null, agreements, null));
 		unchanged();
 	}
 
@@ -376,7 +386,7 @@ class GoogleSignupIntegrationTests {
 	void replacedProofIsRejectedAndLatestProofWorks() {
 		String latest = issue(identity);
 		authError(AuthErrorCode.INVALID_GOOGLE_SIGNUP_PROOF, input());
-		assertNotNull(service.signup(new GoogleSignupRequest(latest, agreements)).accessToken());
+		assertNotNull(service.signup(new GoogleSignupRequest(latest, agreements, null)).accessToken());
 		assertEquals(1, memberCount());
 	}
 
@@ -549,7 +559,7 @@ class GoogleSignupIntegrationTests {
 						throw new DataIntegrityViolationException("fixture-private-sql");
 					})
 					.when(sessions)
-					.issueForLockedMember(any(Member.class));
+					.issueForLockedMember(any(Member.class), org.mockito.ArgumentMatchers.anyBoolean());
 		authError(AuthErrorCode.GOOGLE_SIGNUP_UNAVAILABLE, input());
 		unchanged();
 		assertEquals(
@@ -637,7 +647,7 @@ class GoogleSignupIntegrationTests {
 		try (var executor = Executors.newFixedThreadPool(2)) {
 			Callable<Boolean> one = () -> concurrentResult(input(), start);
 			Callable<Boolean> two =
-					() -> concurrentResult(new GoogleSignupRequest(otherProof, agreements), start);
+					() -> concurrentResult(new GoogleSignupRequest(otherProof, agreements, null), start);
 			var a = executor.submit(one);
 			var b = executor.submit(two);
 			start.countDown();
@@ -742,7 +752,7 @@ class GoogleSignupIntegrationTests {
 					executor.submit(
 							() -> {
 								start.await();
-								return login.login("fixture-" + identity.subject());
+								return login.login("fixture-" + identity.subject(), false);
 							});
 			start.countDown();
 			var issued = signup.get(10, TimeUnit.SECONDS);
@@ -751,7 +761,7 @@ class GoogleSignupIntegrationTests {
 				assertEquals(0, memberCount());
 				assertNotNull(outcome.signupToken());
 				assertNotNull(
-						service.signup(new GoogleSignupRequest(outcome.signupToken(), agreements)));
+						service.signup(new GoogleSignupRequest(outcome.signupToken(), agreements, null)));
 			} else {
 				assertNotNull(outcome.login());
 				assertNull(outcome.signupToken());
@@ -874,7 +884,7 @@ class GoogleSignupIntegrationTests {
 	@NullSource
 	@ValueSource(strings = "gs_short")
 	void invalidTokenWithValidAgreementsHasTokenValidationDetail(String token) throws Exception {
-		var response = post(mapper.writeValueAsString(new GoogleSignupRequest(token, agreements)));
+		var response = post(mapper.writeValueAsString(new GoogleSignupRequest(token, agreements, null)));
 		assertEquals(400, response.statusCode());
 		var problem = json(response);
 		assertEquals("COMMON-0002", problem.path("code").asString());

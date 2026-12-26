@@ -101,7 +101,7 @@ public interface AuthControllerDocs {
 				이메일 대소문자를 구분하지 않고 자격증명을 확인합니다. 비밀번호는 변형하지 않습니다.
 				Access Token은 Authorization: Bearer로 사용하며 기본 900초입니다.
 				Refresh Token은 bareum_refresh HttpOnly 쿠키로만 전달하며 기본 28800초입니다.
-				JWT Access·Refresh를 발급하며, 재로그인은 이전 Refresh를 교체하고 이전 Access는 원래 만료까지 유지합니다. keepSignedIn=true는 지원하지 않습니다.
+				JWT Access·Refresh를 발급하며, 재로그인은 이전 Refresh를 교체하고 이전 Access는 원래 만료까지 유지합니다. keepSignedIn=true이면 최초 로그인부터 7일 동안 유지합니다.
 				토큰 갱신은 POST /api/v1/auth/token/renew로 연결합니다. 로그아웃 API는 별도 구현 범위입니다.
 				""")
 	@ApiResponse(
@@ -185,7 +185,7 @@ public interface AuthControllerDocs {
 				AUTH-009. 본문·Access Token 없이 bareum_refresh 쿠키와 X-CSRF-TOKEN 헤더로 호출합니다.
 				먼저 GET /api/v1/auth/csrf를 credentials: include로 호출하고 받은 token을 헤더에 넣습니다.
 				갱신 요청에도 credentials: include를 사용합니다. 새 Access Token은 본문, 새 Refresh Token은
-				HttpOnly 쿠키로 전달합니다. 15분 Access 기간은 최초 로그인부터 최대 8시간의 남은 시간으로
+				HttpOnly 쿠키로 전달합니다. 15분 Access 기간은 최초 세션(일반 최대 8시간, 로그인 상태 유지 선택 시 7일)의 남은 시간으로
 				제한하며 최대 로그인 만료를 연장하지 않습니다. 새 JWT Access·Refresh를 발급합니다. 이전 Refresh는 소비 처리하고 이전 Access는 원래 만료까지 유지합니다.
 				사용된 Refresh Token을 재사용하면 해당 로그인 토큰을 폐기합니다. 동시 갱신과 자동 재시도는
 				허용하지 않으므로 프론트에서 갱신 요청을 직렬화해야 합니다. 오류는 ProblemDetail로 반환합니다.
@@ -290,7 +290,7 @@ public interface AuthControllerDocs {
 
 	@Operation(
 		summary = "Google 로그인",
-		description = "AUTH-004. Google ID Token의 서명·발급자·대상 Client ID·만료·이메일 인증을 검증합니다. 기존 회원은 LOGIN과"
+		description = "AUTH-004. keepSignedIn=true는 기존 회원 세션에 7일을 적용합니다. 신규 가입이 필요하면 같은 값을 가입 완료 요청에도 전달합니다. Google ID Token의 서명·발급자·대상 Client ID·만료·이메일 인증을 검증합니다. 기존 회원은 LOGIN과"
 				+ " 로그인 토큰, HttpOnly 갱신 쿠키를 반환합니다. 신규 회원은 SIGNUP_REQUIRED와 AUTH-011 전용 가입"
 				+ " 증명을 반환합니다. GET /api/v1/auth/csrf에서 받은 쿠키와 X-CSRF-TOKEN 헤더를 반드시 함께"
 				+ " 전송합니다. 같은 이메일의 LOCAL 계정을 자동 연결하지 않습니다.",
@@ -359,7 +359,7 @@ public interface AuthControllerDocs {
 
 	@Operation(
 		summary = "Google 가입 완료",
-		description = "AUTH-011. AUTH-004의 가입용 증명과 약관 동의를 검증하고 회원·Google 인증수단·동의 이력·로그인 세션을 함께 저장합니다."
+		description = "AUTH-011. AUTH-004의 가입용 증명과 약관 동의를 검증하고 회원·Google 인증수단·동의 이력·로그인 세션을 함께 저장합니다. keepSignedIn=true이면 최초 세션 발급부터 7일 동안 유지합니다."
 				+ " 이메일·이름은 검증된 증명을 사용합니다. GET /api/v1/auth/csrf의 쿠키와 X-CSRF-TOKEN 헤더를 반드시"
 				+ " 전송합니다. 중복 가입·자동 계정 연결은 허용하지 않습니다.",
 		parameters = @Parameter(
