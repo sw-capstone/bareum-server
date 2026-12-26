@@ -771,6 +771,7 @@ class TokenRenewIntegrationTests {
 		var operation = document.path("paths").path("/api/v1/auth/token/renew").path("post");
 		assertFalse(operation.isMissingNode());
 		assertTrue(operation.path("description").asString().contains("8시간"));
+		assertTrue(operation.path("description").asString().contains("7일"));
 		assertEquals(2, operation.path("parameters").size());
 		assertTrue(operation.path("parameters").toString().contains("X-CSRF-TOKEN"));
 		assertTrue(operation.path("parameters").toString().contains("bareum_refresh"));
