@@ -67,9 +67,9 @@ public class LoginSessionService {
 				: now.plusSeconds(properties.sessionTtlSeconds());
 		UUID family = UUID.randomUUID();
 		String refresh = jwt.issue("refresh", memberId, family, now, sessionExpiry, member.getPasswordVersion());
-		repository.replaceRefresh(memberId, family, tokens.hash("refresh", refresh), sessionExpiry, now);
+		repository.replaceRefresh(memberId, family, tokens.hash("refresh", refresh), sessionExpiry, keepSignedIn, now);
 		String access = jwt.issue("access", memberId, family, now, accessExpiry, member.getPasswordVersion());
-		return new IssuedLogin(access, refresh, accessExpiry, sessionExpiry);
+		return new IssuedLogin(access, refresh, accessExpiry, sessionExpiry, keepSignedIn);
 	}
 
 	@Transactional(readOnly = true)
@@ -92,7 +92,8 @@ public class LoginSessionService {
 		String accessToken,
 		String refreshToken,
 		Instant accessExpiresAt,
-		Instant sessionExpiresAt
+		Instant sessionExpiresAt,
+		boolean keepSignedIn
 	) {
 		@Override
 		public String toString() {

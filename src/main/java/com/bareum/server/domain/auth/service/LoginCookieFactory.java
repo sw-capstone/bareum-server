@@ -20,14 +20,14 @@ public class LoginCookieFactory {
 	}
 
 	public String refreshCookie(LoginSessionService.IssuedLogin issued) {
-		return ResponseCookie.from(REFRESH_COOKIE, issued.refreshToken())
+		var cookie = ResponseCookie.from(REFRESH_COOKIE, issued.refreshToken())
 				.httpOnly(true)
 				.secure(properties.cookieSecure())
 				.sameSite(properties.cookieSameSite())
-				.path("/api/v1/auth")
-				.maxAge(TokenExpiry.remainingSeconds(clock.instant(), issued.sessionExpiresAt()))
-				.build()
-				.toString();
+				.path("/api/v1/auth");
+		if (issued.keepSignedIn())
+			cookie.maxAge(TokenExpiry.remainingSeconds(clock.instant(), issued.sessionExpiresAt()));
+		return cookie.build().toString();
 	}
 
 	public String expireRefreshCookie() { return expiredCookie(REFRESH_COOKIE); }

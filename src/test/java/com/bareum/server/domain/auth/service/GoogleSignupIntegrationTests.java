@@ -286,9 +286,10 @@ class GoogleSignupIntegrationTests {
 				"HttpOnly",
 				"Secure",
 				"SameSite=None",
-				"Path=/api/v1/auth",
-				"Max-Age=28800"))
+				"Path=/api/v1/auth"))
 			assertTrue(cookie.contains(expected));
+		assertFalse(cookie.contains("Max-Age="));
+		assertFalse(cookie.contains("Expires="));
 		long memberId = sessions.authenticate(access).orElseThrow().memberId();
 		var member = members.findById(memberId).orElseThrow();
 		assertEquals(identity.email(), member.getEmail());

@@ -222,8 +222,12 @@ class TokenRenewIntegrationTests {
 		assertEquals(518400, json(response).path("sessionExpiresIn").asInt());
 		assertTrue(response.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age=518400"));
 
+		when(clock.instant()).thenReturn(original.sessionExpiresAt().minusSeconds(30));
+		var last = renew(refresh(response), csrf());
+		assertEquals(200, last.statusCode(), last.body());
+		assertTrue(last.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age=30"));
 		when(clock.instant()).thenReturn(original.sessionExpiresAt());
-		assertEquals(401, renew(refresh(response), csrf()).statusCode());
+		assertEquals(401, renew(refresh(last), csrf()).statusCode());
 	}
 
 	@Test
@@ -248,7 +252,9 @@ class TokenRenewIntegrationTests {
 				cookie.contains("HttpOnly")
 						&& cookie.contains("Secure")
 						&& cookie.contains("SameSite=None"));
-		assertTrue(cookie.contains("Path=/api/v1/auth") && cookie.contains("Max-Age=27899"));
+		assertTrue(cookie.contains("Path=/api/v1/auth"));
+		assertFalse(cookie.contains("Max-Age="));
+		assertFalse(cookie.contains("Expires="));
 		assertFalse(cookie.contains("Domain="));
 		var row = jdbc.queryForMap("SELECT * FROM refresh_token WHERE member_id=?", member.getId());
 		assertFalse(row.containsKey("access_token_hash"));
@@ -350,8 +356,7 @@ class TokenRenewIntegrationTests {
 		assertEquals(200, response.statusCode(), response.body());
 		assertEquals(30, json(response).path("expiresIn").asLong());
 		assertEquals(30, json(response).path("sessionExpiresIn").asLong());
-		assertTrue(
-				response.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age=30"));
+		assertFalse(response.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age="));
 		when(clock.instant()).thenReturn(original.sessionExpiresAt());
 		assertTrue(sessions.authenticate(json(response).path("accessToken").asString()).isEmpty());
 	}

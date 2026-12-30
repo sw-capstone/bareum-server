@@ -264,7 +264,8 @@ class EmailLoginIntegrationTests {
 		assertTrue(cookie.contains("Secure"));
 		assertTrue(cookie.contains("SameSite=None"));
 		assertTrue(cookie.contains("Path=/api/v1/auth"));
-		assertTrue(cookie.contains("Max-Age=28800"));
+		assertFalse(cookie.contains("Max-Age="));
+		assertFalse(cookie.contains("Expires="));
 		assertFalse(cookie.contains("Domain="));
 		String refresh = cookie.substring("bareum_refresh=".length(), cookie.indexOf(';'));
 		assertFalse(response.body().contains(refresh));
