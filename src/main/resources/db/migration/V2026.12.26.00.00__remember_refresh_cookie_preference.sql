@@ -1,0 +1,1 @@
+ALTER TABLE refresh_token ADD COLUMN keep_signed_in BOOLEAN NOT NULL DEFAULT FALSE;

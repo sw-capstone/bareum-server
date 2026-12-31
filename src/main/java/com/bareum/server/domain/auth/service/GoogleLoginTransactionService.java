@@ -33,7 +33,7 @@ public class GoogleLoginTransactionService {
 	private final Clock clock;
 
 	@Transactional
-	public Result resolve(GoogleIdentity identity) {
+	public Result resolve(GoogleIdentity identity, boolean keepSignedIn) {
 		repository.lockSubject(identity.subject());
 		var linked = auths.findMemberId(OAuthProvider.GOOGLE, identity.subject());
 		if (linked.isPresent()) {
@@ -45,7 +45,7 @@ public class GoogleLoginTransactionService {
 			if (!auths.existsByMember_IdAndProviderAndProviderUserIdAndUnlinkedAtIsNull(
 					memberId, OAuthProvider.GOOGLE, identity.subject()))
 				throw new AuthException(AuthErrorCode.LOGIN_ACCOUNT_RESTRICTED);
-			return new Result(sessions.issueForLockedMember(member), null, null);
+			return new Result(sessions.issueForLockedMember(member, keepSignedIn), null, null);
 		}
 		var existing = members.findByEmailIgnoreCase(identity.email());
 		if (existing.isPresent()) {

@@ -203,6 +203,16 @@ class GoogleLoginIntegrationTests {
 	}
 
 	@Test
+	void rememberedGoogleLoginIssuesSevenDaySession() throws Exception {
+		linked();
+		var response = post("{\"idToken\":\"" + ID_TOKEN + "\",\"keepSignedIn\":true}");
+		assertEquals(200, response.statusCode(), response.body());
+		assertEquals(900, json(response).path("expiresIn").asInt());
+		assertEquals(604800, json(response).path("sessionExpiresIn").asInt());
+		assertTrue(response.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age=604800"));
+	}
+
+	@Test
 	void existingGoogleAccountUsesCommonSessionMeRenewAndLogout() throws Exception {
 		var account = linked();
 		var response = login();
@@ -262,7 +272,7 @@ class GoogleLoginIntegrationTests {
 		var changed = identity("@example.invalid", null);
 		var sameSubject = new GoogleIdentity(identity.subject(), changed.email(), "변경된 이름", null);
 		when(verifier.verify(ID_TOKEN)).thenReturn(sameSubject);
-		var result = service.login(ID_TOKEN);
+		var result = service.login(ID_TOKEN, false);
 		assertEquals(
 				account.getId(),
 				sessions.authenticate(result.login().accessToken()).orElseThrow().memberId());
@@ -307,14 +317,14 @@ class GoogleLoginIntegrationTests {
 				request("GET", "/api/v1/auth/me", null, "Authorization", "Bearer " + proof)
 						.statusCode());
 		assertThrows(AuthException.class, () -> renew.renew(proof));
-		assertFalse(new GoogleLoginRequest(ID_TOKEN).toString().contains(ID_TOKEN));
+		assertFalse(new GoogleLoginRequest(ID_TOKEN, null).toString().contains(ID_TOKEN));
 		assertFalse(response.body().contains(identity.subject()));
 	}
 
 	@Test
 	void secondNewUserRequestReplacesEarlierProof() {
-		var first = service.login(ID_TOKEN);
-		var second = service.login(ID_TOKEN);
+		var first = service.login(ID_TOKEN, false);
+		var second = service.login(ID_TOKEN, false);
 		assertNotEquals(first.signupToken(), second.signupToken());
 		assertEquals(
 				1,
@@ -332,7 +342,7 @@ class GoogleLoginIntegrationTests {
 
 	@Test
 	void expiredProofsArePurgedAtBoundary() {
-		service.login(ID_TOKEN);
+		service.login(ID_TOKEN, false);
 		when(clock.instant()).thenReturn(NOW.plusSeconds(600));
 		accounts.purgeExpiredProofs();
 		assertEquals(
@@ -375,7 +385,7 @@ class GoogleLoginIntegrationTests {
 					Timestamp.from(NOW),
 					account.getId());
 		if (state.equals("fully-withdrawn")) {
-			assertNotNull(service.login(ID_TOKEN).signupToken());
+			assertNotNull(service.login(ID_TOKEN, false).signupToken());
 			assertEquals(
 					0,
 					jdbc.queryForObject(
@@ -385,7 +395,7 @@ class GoogleLoginIntegrationTests {
 		} else {
 			assertSame(
 					AuthErrorCode.EMAIL_LOGIN_REQUIRED,
-					assertThrows(AuthException.class, () -> service.login(ID_TOKEN))
+					assertThrows(AuthException.class, () -> service.login(ID_TOKEN, false))
 							.getBaseErrorCode());
 			assertEquals(
 					0,
@@ -466,7 +476,7 @@ class GoogleLoginIntegrationTests {
 	void workspaceVerifiedEmailCanGetSignupProof() {
 		var workspace = identity("@example.invalid", "example.invalid");
 		when(verifier.verify(ID_TOKEN)).thenReturn(workspace);
-		assertNotNull(service.login(ID_TOKEN).signupToken());
+		assertNotNull(service.login(ID_TOKEN, false).signupToken());
 	}
 
 	@Test
@@ -550,7 +560,7 @@ class GoogleLoginIntegrationTests {
 		var transaction = new TransactionTemplate(manager);
 		transaction.executeWithoutResult(
 				status -> {
-					assertNotNull(accounts.resolve(identity).signupToken());
+					assertNotNull(accounts.resolve(identity, false).signupToken());
 					status.setRollbackOnly();
 				});
 		assertEquals(
@@ -562,7 +572,7 @@ class GoogleLoginIntegrationTests {
 		var account = linked();
 		transaction.executeWithoutResult(
 				status -> {
-					assertNotNull(accounts.resolve(identity).login());
+					assertNotNull(accounts.resolve(identity, false).login());
 					status.setRollbackOnly();
 				});
 		assertEquals(
@@ -580,7 +590,7 @@ class GoogleLoginIntegrationTests {
 			var futures =
 					executor.invokeAll(
 							List.<Callable<GoogleLoginTransactionService.Result>>of(
-									() -> service.login(ID_TOKEN), () -> service.login(ID_TOKEN)));
+									() -> service.login(ID_TOKEN, false), () -> service.login(ID_TOKEN, false)));
 			long active = 0;
 			for (var future : futures)
 				if (sessions.authenticate(future.get().login().accessToken()).isPresent())
@@ -595,7 +605,7 @@ class GoogleLoginIntegrationTests {
 			var futures =
 					executor.invokeAll(
 							List.<Callable<GoogleLoginTransactionService.Result>>of(
-									() -> service.login(ID_TOKEN), () -> service.login(ID_TOKEN)));
+									() -> service.login(ID_TOKEN, false), () -> service.login(ID_TOKEN, false)));
 			assertNotEquals(futures.get(0).get().signupToken(), futures.get(1).get().signupToken());
 			assertEquals(
 					1,
@@ -612,11 +622,11 @@ class GoogleLoginIntegrationTests {
 		for (int i = 0; i < 10; i++)
 			assertSame(
 					AuthErrorCode.EMAIL_LOGIN_REQUIRED,
-					assertThrows(AuthException.class, () -> service.login(ID_TOKEN))
+					assertThrows(AuthException.class, () -> service.login(ID_TOKEN, false))
 							.getBaseErrorCode());
 		assertSame(
 				AuthErrorCode.LOGIN_REQUEST_LIMIT_EXCEEDED,
-				assertThrows(AuthException.class, () -> service.login(ID_TOKEN))
+				assertThrows(AuthException.class, () -> service.login(ID_TOKEN, false))
 						.getBaseErrorCode());
 	}
 

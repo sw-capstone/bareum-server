@@ -31,17 +31,20 @@ public class LoginSessionRepository {
 		UUID family,
 		String refreshHash,
 		Instant sessionExpiry,
+		boolean keepSignedIn,
 		Instant now
 	) {
-		jdbc.update("""
-				INSERT INTO refresh_token(member_id,jti,expires_at,created_at,updated_at,
-				    refresh_token_hash,revoked_at)
-				VALUES(?,?,?,?,?,?,NULL)
-				ON CONFLICT(member_id) DO UPDATE SET jti=EXCLUDED.jti,expires_at=EXCLUDED.expires_at,
-				    created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at,
-				    refresh_token_hash=EXCLUDED.refresh_token_hash,revoked_at=NULL
-				""", memberId, family, Timestamp.from(sessionExpiry), Timestamp.from(now), Timestamp.from(now),
-				refreshHash);
+		jdbc.update(
+				"""
+						INSERT INTO refresh_token(member_id,jti,expires_at,created_at,updated_at,
+						    refresh_token_hash,keep_signed_in,revoked_at)
+						VALUES(?,?,?,?,?,?,?,NULL)
+						ON CONFLICT(member_id) DO UPDATE SET jti=EXCLUDED.jti,expires_at=EXCLUDED.expires_at,
+						    created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at,
+						    refresh_token_hash=EXCLUDED.refresh_token_hash,keep_signed_in=EXCLUDED.keep_signed_in,revoked_at=NULL
+						""",
+				memberId, family, Timestamp.from(sessionExpiry), Timestamp.from(now), Timestamp.from(now),
+				refreshHash, keepSignedIn);
 	}
 
 	public Optional<LoginPrincipal> findActivePrincipal(long memberId, UUID family, long passwordVersion, Instant now) {
@@ -65,10 +68,11 @@ public class LoginSessionRepository {
 
 	public Optional<Session> findRefreshForUpdate(long memberId) {
 		return jdbc.query(
-				"SELECT id,jti,refresh_token_hash,expires_at,revoked_at FROM refresh_token WHERE member_id=? FOR UPDATE",
+				"SELECT id,jti,refresh_token_hash,expires_at,keep_signed_in,revoked_at FROM refresh_token WHERE member_id=? FOR UPDATE",
 				(rs, n) -> new Session(rs.getLong("id"), rs.getObject("jti", UUID.class),
 						rs.getString("refresh_token_hash"),
-						rs.getTimestamp("expires_at").toInstant(), rs.getTimestamp("revoked_at") != null),
+						rs.getTimestamp("expires_at").toInstant(), rs.getBoolean("keep_signed_in"),
+						rs.getTimestamp("revoked_at") != null),
 				memberId).stream().findFirst();
 	}
 
@@ -90,6 +94,7 @@ public class LoginSessionRepository {
 		UUID family,
 		String refreshHash,
 		Instant expiresAt,
+		boolean keepSignedIn,
 		boolean revoked
 	) {
 		@Override

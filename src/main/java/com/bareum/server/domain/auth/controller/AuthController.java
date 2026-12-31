@@ -177,7 +177,7 @@ public class AuthController implements AuthControllerDocs {
 
 	@PostMapping(value = "/login/google", consumes = "application/json")
 	public ResponseEntity<GoogleLoginResponse> googleLogin(@Valid @RequestBody GoogleLoginRequest request) {
-		var result = googleLoginService.login(request.idToken());
+		var result = googleLoginService.login(request.idToken(), Boolean.TRUE.equals(request.keepSignedIn()));
 		var now = clock.instant();
 		var response = ResponseEntity.ok().cacheControl(CacheControl.noStore()).header("Pragma", "no-cache");
 		if (result.login() != null)

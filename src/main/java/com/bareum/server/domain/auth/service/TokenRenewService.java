@@ -81,7 +81,8 @@ public class TokenRenewService {
 		repository.rotate(session, hash, nextHash, now);
 		String access = jwt.issue("access", verified.memberId(), session.family(), now, accessExpiry,
 				member.getPasswordVersion());
-		return new LoginSessionService.IssuedLogin(access, nextRefresh, accessExpiry, session.expiresAt());
+		return new LoginSessionService.IssuedLogin(access, nextRefresh, accessExpiry, session.expiresAt(),
+				session.keepSignedIn());
 	}
 
 	@Scheduled(fixedDelay = 3600000, initialDelay = 3600000)

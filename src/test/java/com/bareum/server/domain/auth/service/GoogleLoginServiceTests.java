@@ -20,7 +20,7 @@ class GoogleLoginServiceTests {
 		var service = new GoogleLoginService(verifier, accounts, limiter);
 		when(verifier.verify("invalid"))
 				.thenThrow(new AuthException(AuthErrorCode.INVALID_GOOGLE_AUTHENTICATION));
-		assertThrows(AuthException.class, () -> service.login("invalid"));
+		assertThrows(AuthException.class, () -> service.login("invalid", false));
 		verifyNoInteractions(accounts, limiter);
 	}
 
@@ -35,7 +35,7 @@ class GoogleLoginServiceTests {
 		doThrow(new AuthException(AuthErrorCode.LOGIN_REQUEST_LIMIT_EXCEEDED))
 				.when(limiter)
 				.reserve(identity.email());
-		assertThrows(AuthException.class, () -> service.login("fixture"));
+		assertThrows(AuthException.class, () -> service.login("fixture", false));
 		verifyNoInteractions(accounts);
 	}
 
@@ -52,8 +52,8 @@ class GoogleLoginServiceTests {
 						"sensitive SQL"),
 				new org.springframework.transaction.CannotCreateTransactionException(
 						"sensitive connection"))) {
-			when(accounts.resolve(identity)).thenThrow(cause);
-			var failure = assertThrows(AuthException.class, () -> service.login("fixture"));
+			when(accounts.resolve(identity, false)).thenThrow(cause);
+			var failure = assertThrows(AuthException.class, () -> service.login("fixture", false));
 			assertSame(AuthErrorCode.LOGIN_SERVICE_UNAVAILABLE, failure.getBaseErrorCode());
 			assertNull(failure.getCause());
 			assertFalse(failure.toString().contains("sensitive"));
